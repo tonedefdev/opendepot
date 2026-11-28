@@ -27,7 +27,7 @@ COPY pkg/mcp/go.mod pkg/mcp/go.sum pkg/mcp/
 COPY pkg/oci/go.mod pkg/oci/go.sum pkg/oci/
 COPY pkg/ocibuild/go.mod pkg/ocibuild/go.sum pkg/ocibuild/
 COPY pkg/agentassembly/go.mod pkg/agentassembly/
-COPY pkg/schematic/go.mod pkg/schematic/
+COPY pkg/schematic/go.mod pkg/schematic/go.sum pkg/schematic/
 COPY services/version/go.mod services/version/go.sum services/version/
 COPY services/depot/go.mod services/depot/go.sum services/depot/
 COPY services/server/go.mod services/server/go.sum services/server/

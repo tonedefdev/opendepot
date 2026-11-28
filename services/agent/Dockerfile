@@ -15,7 +15,7 @@ COPY pkg/agentassembly/go.mod pkg/agentassembly/
 COPY pkg/mcp/go.mod pkg/mcp/go.sum pkg/mcp/
 COPY pkg/oci/go.mod pkg/oci/go.sum pkg/oci/
 COPY pkg/ocibuild/go.mod pkg/ocibuild/go.sum pkg/ocibuild/
-COPY pkg/schematic/go.mod pkg/schematic/
+COPY pkg/schematic/go.mod pkg/schematic/go.sum pkg/schematic/
 COPY pkg/signing/go.mod pkg/signing/go.sum pkg/signing/
 COPY pkg/storage/go.mod pkg/storage/go.sum pkg/storage/
 COPY pkg/github/go.mod pkg/github/go.sum pkg/github/

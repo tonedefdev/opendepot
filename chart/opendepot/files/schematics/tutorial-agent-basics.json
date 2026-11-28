@@ -1,0 +1,119 @@
+{
+  "assemblyKind": "Agent",
+  "schemaVersion": "opendepot.schematic.v1",
+  "displayName": "Tutorial: Agent basics",
+  "description": "A tutorial agent graph with an entry agent, a skill, an MCP server with a tool allow-list, a subagent, a parallel group, and a bounded retry. Every node is a placeholder sample and cannot be exported to agent files.",
+  "tags": ["tutorial", "agent", "retry"],
+  "tutorial": true,
+  "document": {
+    "target": "copilot",
+    "tutorial": true,
+    "nodes": [
+      {
+        "id": "release-captain",
+        "kind": "agent",
+        "ref": { "namespace": "acme", "name": "release-captain", "version": "1.0.0" },
+        "entry": true,
+        "label": "Plans the release",
+        "placeholder": { "description": "Sample entry agent. Replace it with a published agent." }
+      },
+      {
+        "id": "security-reviewer",
+        "kind": "agent",
+        "ref": { "namespace": "acme", "name": "security-reviewer", "version": "2.0.0" },
+        "entry": false,
+        "label": "Reviews the release for security issues",
+        "placeholder": { "description": "Sample reviewer agent." }
+      },
+      {
+        "id": "changelog-writer",
+        "kind": "agent",
+        "ref": { "namespace": "acme", "name": "changelog-writer", "version": "1.0.0" },
+        "entry": false,
+        "label": "Writes the changelog",
+        "placeholder": { "description": "Sample writer agent." }
+      },
+      {
+        "id": "dependency-scanner",
+        "kind": "agent",
+        "ref": { "namespace": "acme", "name": "dependency-scanner", "version": "0.4.0" },
+        "entry": false,
+        "label": "Scans dependencies",
+        "placeholder": { "description": "Sample scanner agent for the parallel group." }
+      },
+      {
+        "id": "changelog-skill",
+        "kind": "skill",
+        "ref": { "namespace": "acme", "name": "changelog", "version": "0.3.2" },
+        "entry": false,
+        "label": "Changelog format",
+        "placeholder": { "description": "Sample skill." }
+      },
+      {
+        "id": "github",
+        "kind": "mcpServer",
+        "ref": { "namespace": "acme", "name": "github", "version": "1.0.0" },
+        "entry": false,
+        "label": "GitHub",
+        "placeholder": { "description": "Sample MCP server. Only the listed tools are allowed." }
+      }
+    ],
+    "links": [
+      {
+        "id": "calls-github",
+        "from": "release-captain",
+        "to": "github",
+        "type": "calls",
+        "tools": ["list_issues", "get_pull_request"]
+      },
+      {
+        "id": "delegate-review",
+        "from": "release-captain",
+        "to": "security-reviewer",
+        "type": "delegates",
+        "mode": "subagent",
+        "context": "summary"
+      },
+      {
+        "id": "delegate-scan",
+        "from": "release-captain",
+        "to": "dependency-scanner",
+        "type": "delegates",
+        "mode": "parallel",
+        "context": "outputs",
+        "outputs": ["findings"],
+        "group": "research"
+      },
+      {
+        "id": "delegate-write",
+        "from": "release-captain",
+        "to": "changelog-writer",
+        "type": "delegates",
+        "mode": "handoff",
+        "context": "task-only"
+      },
+      {
+        "id": "delegate-review-from-writer",
+        "from": "changelog-writer",
+        "to": "security-reviewer",
+        "type": "delegates",
+        "mode": "subagent",
+        "context": "summary"
+      },
+      {
+        "id": "retry-review",
+        "from": "security-reviewer",
+        "to": "changelog-writer",
+        "type": "retry",
+        "maxIterations": 3,
+        "until": "all review comments are resolved"
+      },
+      {
+        "id": "uses-changelog",
+        "from": "changelog-writer",
+        "to": "changelog-skill",
+        "type": "uses"
+      }
+    ]
+  }
+}
