@@ -8,12 +8,17 @@ replace github.com/tonedefdev/opendepot/pkg/archive => ../pkg/archive
 
 replace github.com/tonedefdev/opendepot/api/v1alpha1 => ../api/v1alpha1
 
+replace github.com/tonedefdev/opendepot/pkg/mcp => ../pkg/mcp
+
+replace github.com/tonedefdev/opendepot/pkg/agentassembly => ../pkg/agentassembly
+
 require (
 	github.com/ProtonMail/go-crypto v1.5.2
 	github.com/hashicorp/go-version v1.8.0
 	github.com/hashicorp/hcl/v2 v2.24.0
 	github.com/spf13/cobra v1.10.2
 	github.com/tonedefdev/opendepot/api/v1alpha1 v0.2.7
+	github.com/tonedefdev/opendepot/pkg/agentassembly v0.0.0-00010101000000-000000000000
 	github.com/tonedefdev/opendepot/pkg/agentspec v0.0.0-00010101000000-000000000000
 	github.com/tonedefdev/opendepot/pkg/archive v0.0.0-00010101000000-000000000000
 	github.com/zclconf/go-cty v1.19.0

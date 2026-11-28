@@ -85,6 +85,8 @@ WORKDIR /workspace
 COPY api/v1alpha1/ api/v1alpha1/
 COPY pkg/agentspec/ pkg/agentspec/
 COPY pkg/archive/ pkg/archive/
+COPY pkg/mcp/ pkg/mcp/
+COPY pkg/agentassembly/ pkg/agentassembly/
 COPY cli/ cli/
 
 RUN set -eux; \

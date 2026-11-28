@@ -26,19 +26,26 @@ type entryKind string
 const (
 	kindSkill entryKind = "agent_skill"
 	kindAgent entryKind = "agent"
+	kindMCP   entryKind = "mcp_server"
 )
 
 func (k entryKind) plural() string {
-	if k == kindSkill {
+	switch k {
+	case kindSkill:
 		return "skills"
+	case kindMCP:
+		return "mcpservers"
 	}
 
 	return "agents"
 }
 
 func (k entryKind) singular() string {
-	if k == kindSkill {
+	switch k {
+	case kindSkill:
 		return "skill"
+	case kindMCP:
+		return "mcpserver"
 	}
 
 	return "agent"
