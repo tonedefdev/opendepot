@@ -15,6 +15,9 @@ import (
 const (
 	wave7nListDepots   = "/apis/opendepot.defdev.io/v1alpha1/depots"
 	wave7nListModules  = "/apis/opendepot.defdev.io/v1alpha1/modules"
+	wave7nListOCI      = "/apis/opendepot.defdev.io/v1alpha1/ociartifacts"
+	wave7nListMCP      = "/apis/opendepot.defdev.io/v1alpha1/mcpservers"
+	wave7nListSchem    = "/apis/opendepot.defdev.io/v1alpha1/schematics"
 	wave7nListProvs    = "/apis/opendepot.defdev.io/v1alpha1/providers"
 	wave7nListVersions = "/apis/opendepot.defdev.io/v1alpha1/versions"
 )
@@ -25,6 +28,9 @@ func wave7nCollectRoutes(overrides map[string]covGResponse) map[string]covGRespo
 		wave7nListModules:  {body: opendepotv1alpha1.ModuleList{Items: []opendepotv1alpha1.Module{wave7nMetricsModule()}}},
 		wave7nListProvs:    {body: opendepotv1alpha1.ProviderList{Items: []opendepotv1alpha1.Provider{wave7nMetricsProvider()}}},
 		wave7nListVersions: {body: opendepotv1alpha1.VersionList{Items: wave7nMetricsVersions()}},
+		wave7nListOCI:      {body: opendepotv1alpha1.OCIArtifactList{}},
+		wave7nListMCP:      {body: opendepotv1alpha1.MCPServerList{}},
+		wave7nListSchem:    {body: opendepotv1alpha1.SchematicList{}},
 	}
 
 	for path, response := range overrides {

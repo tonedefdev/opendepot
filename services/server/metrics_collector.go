@@ -16,6 +16,12 @@ type registryMetricsCollector struct {
 	depotCount        *prometheus.Desc
 	moduleCount       *prometheus.Desc
 	providerCount     *prometheus.Desc
+	ociArtifactCount  *prometheus.Desc
+	ociArtifactSynced *prometheus.Desc
+	mcpServerCount    *prometheus.Desc
+	mcpServerSynced   *prometheus.Desc
+	schematicCount    *prometheus.Desc
+	schematicSynced   *prometheus.Desc
 	versionCount      *prometheus.Desc
 	storageBytes      *prometheus.Desc
 	securityFindings  *prometheus.Desc
@@ -28,6 +34,12 @@ func newRegistryMetricsCollector() *registryMetricsCollector {
 		depotCount:        prometheus.NewDesc("opendepot_depot_count", "Number of Depot resources.", []string{"namespace"}, nil),
 		moduleCount:       prometheus.NewDesc("opendepot_module_count", "Number of Module resources.", []string{"namespace", "storage_backend"}, nil),
 		providerCount:     prometheus.NewDesc("opendepot_provider_count", "Number of Provider resources.", []string{"namespace", "storage_backend"}, nil),
+		ociArtifactCount:  prometheus.NewDesc("opendepot_ociartifact_count", "Number of OCIArtifact resources.", []string{"namespace"}, nil),
+		ociArtifactSynced: prometheus.NewDesc("opendepot_ociartifact_synced", "Number of OCIArtifact resources by synchronization state.", []string{"namespace", "sync_state"}, nil),
+		mcpServerCount:    prometheus.NewDesc("opendepot_mcpserver_count", "Number of MCPServer resources.", []string{"namespace"}, nil),
+		mcpServerSynced:   prometheus.NewDesc("opendepot_mcpserver_synced", "Number of MCPServer resources by synchronization state.", []string{"namespace", "sync_state"}, nil),
+		schematicCount:    prometheus.NewDesc("opendepot_schematic_count", "Number of Schematic resources.", []string{"namespace"}, nil),
+		schematicSynced:   prometheus.NewDesc("opendepot_schematic_synced", "Number of Schematic resources by validation state, where synced means the document is valid.", []string{"namespace", "sync_state"}, nil),
 		versionCount:      prometheus.NewDesc("opendepot_version_count", "Number of Version resources by synchronization state.", []string{"namespace", "kind", "sync_state"}, nil),
 		storageBytes:      prometheus.NewDesc("opendepot_storage_bytes", "Stored archive size in bytes.", []string{"namespace", "kind", "name", "version", "storage_backend"}, nil),
 		securityFindings:  prometheus.NewDesc("opendepot_security_finding_count", "Number of security findings by severity.", []string{"namespace", "kind", "severity"}, nil),
@@ -40,6 +52,12 @@ func (c *registryMetricsCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- c.depotCount
 	ch <- c.moduleCount
 	ch <- c.providerCount
+	ch <- c.ociArtifactCount
+	ch <- c.ociArtifactSynced
+	ch <- c.mcpServerCount
+	ch <- c.mcpServerSynced
+	ch <- c.schematicCount
+	ch <- c.schematicSynced
 	ch <- c.versionCount
 	ch <- c.storageBytes
 	ch <- c.securityFindings
@@ -74,6 +92,24 @@ func (c *registryMetricsCollector) Collect(ch chan<- prometheus.Metric) {
 	for key, value := range metrics.providers {
 		ch <- prometheus.MustNewConstMetric(c.providerCount, prometheus.GaugeValue, float64(value), key.namespace, key.backend)
 	}
+	for namespace, value := range metrics.ociArtifacts {
+		ch <- prometheus.MustNewConstMetric(c.ociArtifactCount, prometheus.GaugeValue, float64(value), namespace)
+	}
+	for key, value := range metrics.ociArtifactSync {
+		ch <- prometheus.MustNewConstMetric(c.ociArtifactSynced, prometheus.GaugeValue, float64(value), key.namespace, key.state)
+	}
+	for namespace, value := range metrics.mcpServers {
+		ch <- prometheus.MustNewConstMetric(c.mcpServerCount, prometheus.GaugeValue, float64(value), namespace)
+	}
+	for key, value := range metrics.mcpServerSync {
+		ch <- prometheus.MustNewConstMetric(c.mcpServerSynced, prometheus.GaugeValue, float64(value), key.namespace, key.state)
+	}
+	for namespace, value := range metrics.schematics {
+		ch <- prometheus.MustNewConstMetric(c.schematicCount, prometheus.GaugeValue, float64(value), namespace)
+	}
+	for key, value := range metrics.schematicSync {
+		ch <- prometheus.MustNewConstMetric(c.schematicSynced, prometheus.GaugeValue, float64(value), key.namespace, key.state)
+	}
 	for key, value := range metrics.versions {
 		ch <- prometheus.MustNewConstMetric(c.versionCount, prometheus.GaugeValue, float64(value), key.namespace, key.kind, key.state)
 	}
@@ -100,24 +136,36 @@ type metricKey struct {
 }
 
 type registryMetrics struct {
-	depots    map[string]int
-	modules   map[metricKey]int
-	providers map[metricKey]int
-	versions  map[metricKey]int
-	storage   map[metricKey]int64
-	findings  map[metricKey]int
-	affected  map[metricKey]int
+	depots          map[string]int
+	modules         map[metricKey]int
+	providers       map[metricKey]int
+	ociArtifacts    map[string]int
+	ociArtifactSync map[metricKey]int
+	mcpServers      map[string]int
+	mcpServerSync   map[metricKey]int
+	schematics      map[string]int
+	schematicSync   map[metricKey]int
+	versions        map[metricKey]int
+	storage         map[metricKey]int64
+	findings        map[metricKey]int
+	affected        map[metricKey]int
 }
 
 func collectRegistryMetrics(ctx context.Context, cs *kubernetes.Clientset) (registryMetrics, error) {
 	metrics := registryMetrics{
-		depots:    make(map[string]int),
-		modules:   make(map[metricKey]int),
-		providers: make(map[metricKey]int),
-		versions:  make(map[metricKey]int),
-		storage:   make(map[metricKey]int64),
-		findings:  make(map[metricKey]int),
-		affected:  make(map[metricKey]int),
+		depots:          make(map[string]int),
+		modules:         make(map[metricKey]int),
+		providers:       make(map[metricKey]int),
+		ociArtifacts:    make(map[string]int),
+		ociArtifactSync: make(map[metricKey]int),
+		mcpServers:      make(map[string]int),
+		mcpServerSync:   make(map[metricKey]int),
+		schematics:      make(map[string]int),
+		schematicSync:   make(map[metricKey]int),
+		versions:        make(map[metricKey]int),
+		storage:         make(map[metricKey]int64),
+		findings:        make(map[metricKey]int),
+		affected:        make(map[metricKey]int),
 	}
 
 	var depots opendepotv1alpha1.DepotList
@@ -144,6 +192,39 @@ func collectRegistryMetrics(ctx context.Context, cs *kubernetes.Clientset) (regi
 	for _, provider := range providers.Items {
 		backend := storageBackendName(provider.Spec.ProviderConfig.StorageConfig)
 		metrics.providers[metricKey{namespace: provider.Namespace, backend: backend}]++
+	}
+
+	var ociArtifacts opendepotv1alpha1.OCIArtifactList
+	if err := listCustomResources(ctx, cs, "ociartifacts", &ociArtifacts); err != nil {
+		return metrics, err
+	}
+	for _, ociArtifact := range ociArtifacts.Items {
+		metrics.ociArtifacts[ociArtifact.Namespace]++
+		state := versionSyncState(ociArtifact.Status.Synced, ociArtifact.Status.SyncStatus)
+		metrics.ociArtifactSync[metricKey{namespace: ociArtifact.Namespace, state: state}]++
+	}
+
+	var mcpServers opendepotv1alpha1.MCPServerList
+	if err := listCustomResources(ctx, cs, "mcpservers", &mcpServers); err != nil {
+		return metrics, err
+	}
+	for _, mcpServer := range mcpServers.Items {
+		metrics.mcpServers[mcpServer.Namespace]++
+		state := versionSyncState(mcpServer.Status.Synced, mcpServer.Status.SyncStatus)
+		metrics.mcpServerSync[metricKey{namespace: mcpServer.Namespace, state: state}]++
+	}
+
+	var schematics opendepotv1alpha1.SchematicList
+	if err := listCustomResources(ctx, cs, "schematics", &schematics); err != nil {
+		return metrics, err
+	}
+	for _, schematic := range schematics.Items {
+		metrics.schematics[schematic.Namespace]++
+		state := "unsynced"
+		if schematic.Status.Valid {
+			state = "synced"
+		}
+		metrics.schematicSync[metricKey{namespace: schematic.Namespace, state: state}]++
 	}
 
 	var versions opendepotv1alpha1.VersionList

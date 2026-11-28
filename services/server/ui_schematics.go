@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -40,12 +41,15 @@ const (
 	maxSchematicBodyBytes      = 512 << 10
 )
 
-// schematicManagementEnabled is the cluster-wide off switch for Schematic writes. Step 28 wires it to a flag.
+// schematicManagementEnabled is the cluster-wide off switch for Schematic writes. --schematic-management-enabled sets it at startup.
 var schematicManagementEnabled = func() *bool {
 	enabled := true
 
 	return &enabled
 }()
+
+// schematicNamespacePattern matches a Kubernetes DNS label, the only form a namespace name can take.
+var schematicNamespacePattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
 
 // schematicReferencePlurals maps the lowercase reference kind to its Kubernetes resource name.
 var schematicReferencePlurals = map[string]string{
@@ -1112,6 +1116,14 @@ func checkSchematicRemap(
 		writeSchematicBundleError(w, err)
 
 		return false
+	}
+
+	for _, target := range remap {
+		if !schematicNamespacePattern.MatchString(target) {
+			writeSchematicError(w, http.StatusUnprocessableEntity, "invalid_namespace", "a remap target is not a valid namespace name")
+
+			return false
+		}
 	}
 
 	missing := make(map[string]bool)

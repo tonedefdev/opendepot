@@ -9,6 +9,8 @@ type ServiceDiscoveryResponse struct {
 	ModulesURL   string       `json:"modules.v1"`
 	ProvidersURL string       `json:"providers.v1"`
 	AgentsURL    string       `json:"agents.v1"`
+	HelmV1       string       `json:"helm.v1,omitempty"`
+	OCIV1        string       `json:"oci.v1,omitempty"`
 	LoginV1      *LoginV1Info `json:"login.v1,omitempty"`
 }
 
@@ -256,6 +258,21 @@ type BrowseResource struct {
 	ProviderNamespace string             `json:"providerNamespace,omitempty"`
 	UpstreamRegistry  string             `json:"upstreamRegistry,omitempty"`
 	Platforms         []ProviderPlatform `json:"platforms,omitempty"`
+	// OCIArtifact and MCPServer usage fields. ArtifactType and SourceType are the spec kinds, Digest and
+	// SignatureVerified and TagDrift come from the latest OCIArtifact Version, and HelmChart and OCIScan are its
+	// chart metadata and scan result.
+	ArtifactType      string                               `json:"artifactType,omitempty"`
+	Digest            string                               `json:"digest,omitempty"`
+	SignatureVerified *bool                                `json:"signatureVerified,omitempty"`
+	TagDrift          bool                                 `json:"tagDrift,omitempty"`
+	HelmChart         *opendepotv1alpha1.HelmChartMetadata `json:"helmChart,omitempty"`
+	OCIScan           *opendepotv1alpha1.SourceScan        `json:"ociScan,omitempty"`
+	// MCPServer usage fields. Runnable and PackageDigest come from the latest MCPServer Version.
+	SourceType        string   `json:"sourceType,omitempty"`
+	Transport         string   `json:"transport,omitempty"`
+	Runnable          bool     `json:"runnable,omitempty"`
+	PackageDigest     string   `json:"packageDigest,omitempty"`
+	ArtifactPlatforms []string `json:"artifactPlatforms,omitempty"`
 	// Scan metadata.
 	ScanCounts  *BrowseScanCounts `json:"scanCounts,omitempty"`
 	LastScanned string            `json:"lastScanned,omitempty"`

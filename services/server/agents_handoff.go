@@ -89,6 +89,19 @@ func (h *jevAgentHandler) HandleHandoff(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	digest, err := agentassembly.Digest(request.Graph)
+	if err != nil {
+		writeAgentAPIError(w, http.StatusBadRequest, "invalid_request", "Assembly graph cannot be canonicalized")
+
+		return
+	}
+
+	if digest != request.AssemblyDigest {
+		writeAgentAPIError(w, http.StatusBadRequest, "digest_mismatch", "assemblyDigest does not match the graph")
+
+		return
+	}
+
 	binding, _, ok := browseAuthCheck(w, r)
 	if !ok {
 		return

@@ -12,6 +12,8 @@ import (
 	gooidc "github.com/coreos/go-oidc/v3/oidc"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
+
+	"github.com/tonedefdev/opendepot/pkg/jev"
 )
 
 var (
@@ -45,6 +47,10 @@ var (
 	opendepotAssemblyMaxNodes               *int
 	opendepotAssemblyMaxOutputBytes         *int64
 	opendepotPolicyManagementEnabled        *bool
+	opendepotOCIEnabled                     *bool
+	opendepotHelmRepoEnabled                *bool
+	opendepotJevSuggestEnabled              *bool
+	opendepotJevDefaultSecret               *string
 
 	// oidcVerifier is set at startup when --oidc-issuer-url and --oidc-client-id
 	// are both provided. It is used to validate OIDC JWTs on every request.
@@ -109,6 +115,11 @@ func main() {
 	opendepotCertPath := flag.String("tls-cert-path", "", "path to TLS certificate file for HTTPS server")
 	opendepotCertKey := flag.String("tls-cert-key", "", "path to TLS certificate key file for HTTPS server")
 	opendepotOCIAllowedRegistries := flag.String("oci-allowed-registries", "", "comma-separated OCI registries allowed for auth decisions; empty denies all registries")
+	opendepotOCIEnabled = flag.Bool("oci-enabled", false, "enable the OCI Distribution read API under /v2 for synced OCIArtifact Versions")
+	opendepotHelmRepoEnabled = flag.Bool("helm-repo-enabled", false, "enable the classic Helm repository index and chart endpoints under /opendepot/helm/v1")
+	schematicManagementEnabled = flag.Bool("schematic-management-enabled", true, "enable Schematic create, update, delete, import, and duplicate endpoints")
+	opendepotJevSuggestEnabled = flag.Bool("jev-suggest-enabled", false, "enable the Jev-backed agent suggest and handoff endpoints")
+	opendepotJevDefaultSecret = flag.String("jev-default-secret", "", "name of the Secret in the server namespace that holds the default Jev token for callers without a jevSecretRef")
 	flag.Parse()
 
 	ociAllowedRegistries := parseOCIAllowedRegistries(*opendepotOCIAllowedRegistries)
@@ -279,7 +290,15 @@ func main() {
 		logger.Info("OIDC auth mode enabled", "issuerUrl", *opendepotOIDCIssuerURL, "clientId", *opendepotOIDCClientID)
 	}
 
-	r, err := newServerRouter(*opendepotAssemblyEnabled, *opendepotOIDCDexProxyEnabled, *opendepotOIDCDexInternalURL)
+	r, err := newServerRouter(serverRouterOptions{
+		AssemblyEnabled:   *opendepotAssemblyEnabled,
+		DexProxyEnabled:   *opendepotOIDCDexProxyEnabled,
+		DexInternalURL:    *opendepotOIDCDexInternalURL,
+		OCIEnabled:        *opendepotOCIEnabled,
+		HelmRepoEnabled:   *opendepotHelmRepoEnabled,
+		JevSuggestEnabled: *opendepotJevSuggestEnabled,
+		JevDefaultSecret:  *opendepotJevDefaultSecret,
+	})
 	if err != nil {
 		logger.Error("failed to configure Dex reverse proxy", "error", err)
 		os.Exit(1)
@@ -298,8 +317,19 @@ func main() {
 	}
 }
 
-// newServerRouter builds the HTTP router with every registry, UI, and optional assembly and Dex routes.
-func newServerRouter(assemblyEnabled, dexProxyEnabled bool, dexInternalURL string) (*chi.Mux, error) {
+// serverRouterOptions selects the optional route groups mounted by newServerRouter.
+type serverRouterOptions struct {
+	AssemblyEnabled   bool
+	DexProxyEnabled   bool
+	DexInternalURL    string
+	OCIEnabled        bool
+	HelmRepoEnabled   bool
+	JevSuggestEnabled bool
+	JevDefaultSecret  string
+}
+
+// newServerRouter builds the HTTP router with every registry, UI, and optional OCI, Helm, Jev, assembly, and Dex routes.
+func newServerRouter(opts serverRouterOptions) (*chi.Mux, error) {
 	r := chi.NewRouter()
 	r.Use(middleware.Recoverer)
 	r.Use(middleware.Logger)
@@ -336,10 +366,41 @@ func newServerRouter(assemblyEnabled, dexProxyEnabled bool, dexInternalURL strin
 	r.Get("/opendepot/ui/v1/resources/{namespace}/{kind}/{name}/versions", handleBrowseVersionsList)
 	r.Get("/opendepot/ui/v1/resources/{namespace}/{kind}/{name}/scan-findings", handleBrowseScanFindings)
 	r.Get("/opendepot/ui/v1/resources/{namespace}/{kind}/{name}/contract", handleBrowseContract)
-	if assemblyEnabled {
+	jevHandler := newJevAgentHandler(jev.NewClient(), opts.JevDefaultSecret)
+	if opts.AssemblyEnabled {
 		r.Get("/opendepot/ui/v1/resources/{namespace}/provider/{name}/provider-schema", handleBrowseProviderSchema)
 		r.Post("/opendepot/ui/v1/assembly/export", handleAssemblyExport)
+		r.Post("/opendepot/ui/v1/assembly/agent/advise", jevHandler.HandleAssemblyAdvise)
+		r.Post("/opendepot/ui/v1/assembly/agent/export", handleAgentAssemblyExport)
+
+		r.Get("/opendepot/ui/v1/schematics", HandleSchematicList)
+		r.Get("/opendepot/ui/v1/schematics/permissions", HandleSchematicPermissions)
+		r.Get("/opendepot/ui/v1/schematics/{namespace}/{name}", HandleSchematicDetail)
+		r.Get("/opendepot/ui/v1/schematics/{namespace}/{name}/export", HandleSchematicExport)
+		r.Post("/opendepot/ui/v1/schematics/{namespace}", HandleSchematicCreate)
+		r.Put("/opendepot/ui/v1/schematics/{namespace}/{name}", HandleSchematicUpdate)
+		r.Delete("/opendepot/ui/v1/schematics/{namespace}/{name}", HandleSchematicDelete)
+		r.Post("/opendepot/ui/v1/schematics/{namespace}/import", HandleSchematicImport)
+		r.Post("/opendepot/ui/v1/schematics/{namespace}/{name}/duplicate", HandleSchematicDuplicate)
 	}
+
+	if opts.JevSuggestEnabled {
+		r.Post("/opendepot/agents/v1/suggest", jevHandler.HandleSuggest)
+		r.Post("/opendepot/agents/v1/handoff", jevHandler.HandleHandoff)
+	}
+
+	if opts.OCIEnabled {
+		r.HandleFunc("/v2", OCIDistributionHandler)
+		r.HandleFunc("/v2/*", OCIDistributionHandler)
+	}
+
+	if opts.HelmRepoEnabled {
+		r.Get("/opendepot/helm/v1/{namespace}/index.yaml", HelmIndexHandler)
+		r.Head("/opendepot/helm/v1/{namespace}/index.yaml", HelmIndexHandler)
+		r.Get("/opendepot/helm/v1/{namespace}/charts/{file}", HelmChartHandler)
+		r.Head("/opendepot/helm/v1/{namespace}/charts/{file}", HelmChartHandler)
+	}
+
 	r.Get("/opendepot/ui/v1/depots", handleBrowseDepots)
 	r.Get("/opendepot/ui/v1/depots/graph", handleBrowseDepotsGraph)
 	r.Get("/opendepot/ui/v1/stats", handleBrowseStats)
@@ -349,8 +410,8 @@ func newServerRouter(assemblyEnabled, dexProxyEnabled bool, dexInternalURL strin
 	r.HandleFunc("/opendepot/ui/v1/scan-policies/{namespace}", handleScanPolicies)
 	r.HandleFunc("/opendepot/ui/v1/scan-policies/{namespace}/{name}", handleScanPolicies)
 
-	if dexProxyEnabled {
-		dexProxyHandler, err := newDexProxyHandler(dexInternalURL)
+	if opts.DexProxyEnabled {
+		dexProxyHandler, err := newDexProxyHandler(opts.DexInternalURL)
 		if err != nil {
 			return nil, err
 		}

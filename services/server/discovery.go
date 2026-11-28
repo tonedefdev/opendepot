@@ -18,6 +18,14 @@ func serviceDiscoveryHandler(w http.ResponseWriter, r *http.Request) {
 		AgentsURL:    "/opendepot/agents/v1/",
 	}
 
+	if opendepotHelmRepoEnabled != nil && *opendepotHelmRepoEnabled {
+		response.HelmV1 = "/opendepot/helm/v1/"
+	}
+
+	if opendepotOCIEnabled != nil && *opendepotOCIEnabled {
+		response.OCIV1 = "/v2/"
+	}
+
 	if oidcProvider != nil {
 		endpoints := oidcProvider.Endpoint()
 		authzURL := endpoints.AuthURL

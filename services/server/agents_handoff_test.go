@@ -161,7 +161,6 @@ func TestAgentHandoffDeniesWithoutJev(t *testing.T) {
 	}{
 		{name: "retry exhausted", from: "worker", to: "planner", linkID: "retry-planner", iteration: 3, code: agentassembly.RouteCodeRetryExhausted},
 		{name: "undeclared link", from: "planner", to: "worker", linkID: "missing-link", code: agentassembly.RouteCodeLinkUndeclared},
-		{name: "digest mismatch", from: "worker", to: "planner", linkID: "retry-planner", digest: "sha256:bogus", code: agentassembly.RouteCodeDigestMismatch},
 	}
 
 	for _, tc := range cases {
@@ -185,6 +184,26 @@ func TestAgentHandoffDeniesWithoutJev(t *testing.T) {
 
 	if client.retryCalls != 0 {
 		t.Fatalf("Jev must not be consulted after a deterministic deny, got %d calls", client.retryCalls)
+	}
+}
+
+func TestAgentHandoffRejectsDigestMismatch(t *testing.T) {
+	handler, client := agentHandoffTestSetup(t, jevTestDefaultSecret)
+
+	request := agentHandoffTestRequest(t, assemblyTestGraph(), "worker", "planner", "retry-planner", 0, "")
+	request.AssemblyDigest = "sha256:bogus"
+
+	recorder := agentHandoffTestPost(handler, agentHandoffTestBody(t, request))
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d: %s", recorder.Code, recorder.Body.String())
+	}
+
+	if !strings.Contains(recorder.Body.String(), `"digest_mismatch"`) {
+		t.Fatalf("expected digest_mismatch error, got %s", recorder.Body.String())
+	}
+
+	if client.retryCalls != 0 {
+		t.Fatalf("Jev must not be consulted on a digest mismatch, got %d calls", client.retryCalls)
 	}
 }
 
