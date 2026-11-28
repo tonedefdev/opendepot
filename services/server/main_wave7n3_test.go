@@ -25,7 +25,7 @@ func wave7nRegisteredRoutes(t *testing.T, router chi.Routes) map[string]bool {
 }
 
 func TestWave7NServerRouterRegistersCoreRoutes(t *testing.T) {
-	router, err := newServerRouter(false, false, "")
+	router, err := newServerRouter(serverRouterOptions{})
 	if err != nil {
 		t.Fatalf("newServerRouter: %v", err)
 	}
@@ -85,7 +85,7 @@ func TestWave7NServerRouterDexProxyToggle(t *testing.T) {
 }
 
 func TestWave7NServerRouterDexProxyRejectsInvalidURL(t *testing.T) {
-	if _, err := newServerRouter(false, true, "http://[::1"); err == nil {
+	if _, err := newServerRouter(serverRouterOptions{DexProxyEnabled: true, DexInternalURL: "http://[::1"}); err == nil {
 		t.Fatal("expected invalid dex internal URL to fail router construction")
 	}
 }
@@ -105,7 +105,7 @@ func TestWave7NServerRouterServesDiscovery(t *testing.T) {
 func mustWave7NRouter(t *testing.T, assemblyEnabled, dexProxyEnabled bool, dexInternalURL string) *chi.Mux {
 	t.Helper()
 
-	router, err := newServerRouter(assemblyEnabled, dexProxyEnabled, dexInternalURL)
+	router, err := newServerRouter(serverRouterOptions{AssemblyEnabled: assemblyEnabled, DexProxyEnabled: dexProxyEnabled, DexInternalURL: dexInternalURL})
 	if err != nil {
 		t.Fatalf("newServerRouter: %v", err)
 	}

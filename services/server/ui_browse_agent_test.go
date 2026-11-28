@@ -847,6 +847,8 @@ func TestBrowseResourcesUnfilteredIncludesAllKinds(t *testing.T) {
 		"/apis/opendepot.defdev.io/v1alpha1/namespaces/" + browseAgentTestNamespace + "/versions": nil,
 		browseAgentTestClusterVersionsPath:                                                        nil,
 		"/apis/opendepot.defdev.io/v1alpha1/groupbindings":                                        nil,
+		"/apis/opendepot.defdev.io/v1alpha1/ociartifacts":                                         nil,
+		"/apis/opendepot.defdev.io/v1alpha1/mcpservers":                                           nil,
 	}
 
 	namespacePayload, err := json.Marshal(map[string]any{"items": []map[string]any{{"metadata": map[string]any{"name": browseAgentTestNamespace, "labels": publicLabels}}}})

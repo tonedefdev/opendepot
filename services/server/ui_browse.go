@@ -1168,6 +1168,28 @@ func handleBrowseResources(w http.ResponseWriter, r *http.Request) {
 		items = append(items, agents...)
 	}
 
+	if filterKind == "" || filterKind == "ociartifact" {
+		ociArtifacts, err := browseCollectOCIArtifacts(cs, r, nsFilter, nsPublic, binding, allAccess, publicOnly, versionTimes)
+		if err != nil {
+			logger.Error("browse: failed to collect ociartifacts", "error", err)
+			http.Error(w, "internal server error", http.StatusInternalServerError)
+			return
+		}
+
+		items = append(items, ociArtifacts...)
+	}
+
+	if filterKind == "" || filterKind == "mcpserver" {
+		mcpServers, err := browseCollectMCPServers(cs, r, nsFilter, nsPublic, binding, allAccess, publicOnly, versionTimes)
+		if err != nil {
+			logger.Error("browse: failed to collect mcpservers", "error", err)
+			http.Error(w, "internal server error", http.StatusInternalServerError)
+			return
+		}
+
+		items = append(items, mcpServers...)
+	}
+
 	items = applyBrowseFilters(items, searchText, filterSynced, filterSeverity)
 	sortBrowseItems(items, sortBy, sortDir)
 
@@ -1425,8 +1447,101 @@ func handleBrowseResourceDetail(w http.ResponseWriter, r *http.Request) {
 
 		json.NewEncoder(w).Encode(detail)
 
+	case "ociartifact":
+		rawOCI, err := cs.RESTClient().
+			Get().
+			AbsPath("/apis/opendepot.defdev.io/v1alpha1").
+			Namespace(namespace).
+			Resource("ociartifacts").
+			Name(name).
+			DoRaw(r.Context())
+		if err != nil {
+			if k8sApiErrors.IsNotFound(err) {
+				http.Error(w, "not found", http.StatusNotFound)
+				return
+			}
+			logger.Error("browse: failed to get ociartifact", "namespace", namespace, "name", name, "error", err)
+			http.Error(w, "internal server error", http.StatusInternalServerError)
+			return
+		}
+
+		var o opendepotv1alpha1.OCIArtifact
+		if err := json.Unmarshal(rawOCI, &o); err != nil {
+			logger.Error("browse: failed to unmarshal ociartifact", "error", err)
+			http.Error(w, "internal server error", http.StatusInternalServerError)
+			return
+		}
+
+		pub := nsPublic && isPublicResource(o.Labels)
+		if !browseOCIArtifactVisible(pub, false, allAccess, binding, o.Name) {
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+
+		card := ociArtifactToCard(o, pub)
+		detail := BrowseResourceDetail{BrowseResource: card}
+
+		latest, err := browseListLatestVersions(cs, r, "OCIArtifact")
+		if err != nil {
+			logger.Error("browse: failed to list ociartifact versions", "namespace", namespace, "name", name, "error", err)
+			http.Error(w, "internal server error", http.StatusInternalServerError)
+			return
+		}
+
+		if v, ok := latest[namespace+"/ociartifact/"+name]; ok {
+			applyOCIArtifactVersionUsage(&detail.BrowseResource, v)
+		}
+
+		json.NewEncoder(w).Encode(detail)
+
+	case agentMCPServerPrefix:
+		rawMCP, err := cs.RESTClient().
+			Get().
+			AbsPath("/apis/opendepot.defdev.io/v1alpha1").
+			Namespace(namespace).
+			Resource("mcpservers").
+			Name(name).
+			DoRaw(r.Context())
+		if err != nil {
+			if k8sApiErrors.IsNotFound(err) {
+				http.Error(w, "not found", http.StatusNotFound)
+				return
+			}
+			logger.Error("browse: failed to get mcpserver", "namespace", namespace, "name", name, "error", err)
+			http.Error(w, "internal server error", http.StatusInternalServerError)
+			return
+		}
+
+		var m opendepotv1alpha1.MCPServer
+		if err := json.Unmarshal(rawMCP, &m); err != nil {
+			logger.Error("browse: failed to unmarshal mcpserver", "error", err)
+			http.Error(w, "internal server error", http.StatusInternalServerError)
+			return
+		}
+
+		pub := nsPublic && isPublicResource(m.Labels)
+		if !isBrowseVisible(pub, false, allAccess, binding, agentMCPServerPrefix, m.Name) {
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+
+		detail := BrowseResourceDetail{BrowseResource: mcpServerToCard(m, pub)}
+
+		latest, err := browseListLatestVersions(cs, r, "MCPServer")
+		if err != nil {
+			logger.Error("browse: failed to list mcpserver versions", "namespace", namespace, "name", name, "error", err)
+			http.Error(w, "internal server error", http.StatusInternalServerError)
+			return
+		}
+
+		if v, ok := latest[namespace+"/mcpserver/"+name]; ok {
+			applyMCPServerVersionUsage(&detail.BrowseResource, v)
+		}
+
+		json.NewEncoder(w).Encode(detail)
+
 	default:
-		http.Error(w, "kind must be 'module', 'provider', 'skill', or 'agent'", http.StatusBadRequest)
+		http.Error(w, "kind must be 'module', 'provider', 'skill', 'agent', 'ociartifact', or 'mcpserver'", http.StatusBadRequest)
 	}
 }
 
