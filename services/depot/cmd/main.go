@@ -247,6 +247,15 @@ func main() {
 		setupLog.Error(err, "unable to create controller", "controller", "Depot")
 		os.Exit(1)
 	}
+
+	if err := (&controller.SchematicReconciler{
+		Client: mgr.GetClient(),
+		Scheme: mgr.GetScheme(),
+		Log:    logger,
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "Schematic")
+		os.Exit(1)
+	}
 	// +kubebuilder:scaffold:builder
 
 	if metricsCertWatcher != nil {
