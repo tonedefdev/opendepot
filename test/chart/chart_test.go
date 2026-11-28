@@ -1081,6 +1081,42 @@ func TestOCIBuildsRBACNamespaceScoped(t *testing.T) {
 	}
 }
 
+func TestServerRBACSchematicVerbs(t *testing.T) {
+	schematicVerbs := func(rendered string) []string {
+		role := findResource(t, renderedResources(t, rendered), "ClusterRole", "server-role")
+
+		rules, _, err := unstructured.NestedSlice(role.Object, "rules")
+		require.NoError(t, err)
+		for _, rule := range rules {
+			fields := rule.(map[string]interface{})
+			if fields["apiGroups"].([]interface{})[0] != "opendepot.defdev.io" {
+				continue
+			}
+
+			resources := fields["resources"].([]interface{})
+			if len(resources) != 1 || resources[0] != "schematics" {
+				continue
+			}
+
+			var verbs []string
+			for _, verb := range fields["verbs"].([]interface{}) {
+				verbs = append(verbs, verb.(string))
+			}
+
+			return verbs
+		}
+
+		require.Fail(t, "server-role has no schematics rule")
+
+		return nil
+	}
+
+	assert.ElementsMatch(t, []string{"get", "list", "watch", "create", "update", "delete"}, schematicVerbs(renderChart(t, nil, nil)))
+	assert.ElementsMatch(t, []string{"get", "list", "watch"}, schematicVerbs(renderChart(t, map[string]string{
+		"server.schematicManagement.enabled": "false",
+	}, nil)))
+}
+
 func copyChart(t *testing.T, source, destination string) {
 
 	t.Helper()

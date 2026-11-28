@@ -50,6 +50,7 @@ COPY pkg/signing/ pkg/signing/
 COPY pkg/oci/ pkg/oci/
 COPY pkg/agentassembly/ pkg/agentassembly/
 COPY pkg/jev/ pkg/jev/
+COPY pkg/schematic/ pkg/schematic/
 COPY services/server/ services/server/
 
 # Build (COVER=1 adds coverage counters and the coverage build tag)
