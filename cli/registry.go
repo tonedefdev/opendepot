@@ -82,6 +82,8 @@ type agentDownload struct {
 	Shasum              string   `json:"shasum"`
 	ShasumsURL          string   `json:"shasums_url"`
 	ShasumsSignatureURL string   `json:"shasums_signature_url"`
+	OCIReference        string   `json:"ociReference,omitempty"`
+	OCIDigest           string   `json:"ociDigest,omitempty"`
 	SigningKeys         *struct {
 		GPGPublicKeys []signingKey `json:"gpg_public_keys"`
 	} `json:"signing_keys"`

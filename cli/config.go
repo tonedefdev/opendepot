@@ -52,9 +52,10 @@ func (k entryKind) singular() string {
 }
 
 type configFile struct {
-	Opendepot *opendepotBlock `hcl:"opendepot,block"`
-	Skills    []entryBlock    `hcl:"agent_skill,block"`
-	Agents    []entryBlock    `hcl:"agent,block"`
+	Opendepot  *opendepotBlock `hcl:"opendepot,block"`
+	Skills     []entryBlock    `hcl:"agent_skill,block"`
+	Agents     []entryBlock    `hcl:"agent,block"`
+	MCPServers []mcpBlock      `hcl:"mcp_server,block"`
 }
 
 type opendepotBlock struct {
@@ -70,7 +71,15 @@ type entryBlock struct {
 	Path       *string `hcl:"path,optional"`
 }
 
-// entry is a validated opendepot.hcl agent_skill or agent block.
+// mcpBlock is an opendepot.hcl mcp_server block. Its label is namespace/name, and the registry host comes from the
+// project.
+type mcpBlock struct {
+	Name    string   `hcl:"name,label"`
+	Version string   `hcl:"version"`
+	Targets []string `hcl:"targets"`
+}
+
+// entry is a validated opendepot.hcl agent_skill, agent, or mcp_server block.
 type entry struct {
 	kind       entryKind
 	name       string
@@ -78,13 +87,16 @@ type entry struct {
 	constraint string
 	signingKey string
 	path       string
+	managed    string
+	mcpTargets []installTarget
 }
 
 // project is the validated contents of opendepot.hcl.
 type project struct {
-	targets  []string
-	registry string
-	entries  []entry
+	targets    []string
+	registry   string
+	entries    []entry
+	mcpServers []entry
 }
 
 func loadConfig(path string) (*project, error) {
@@ -151,6 +163,43 @@ func loadConfig(path string) (*project, error) {
 
 	if err := add(kindAgent, cfg.Agents); err != nil {
 		return nil, err
+	}
+
+	if len(cfg.MCPServers) > 0 {
+		host := proj.registry
+		if host == "" {
+			resolved, err := resolveListRegistry("", proj)
+			if err != nil {
+				return nil, fmt.Errorf("%s: mcp_server blocks need a registry host: %w", path, err)
+			}
+
+			host = resolved
+		}
+
+		seenManaged := map[string]bool{}
+		for _, b := range cfg.MCPServers {
+			e, err := newMCPEntry(b, host)
+			if err != nil {
+				return nil, fmt.Errorf("%s %q: %w", kindMCP, b.Name, err)
+			}
+
+			if seenNames[b.Name] {
+				return nil, fmt.Errorf("duplicate block name %q", b.Name)
+			}
+
+			if seenSources[e.source] {
+				return nil, fmt.Errorf("duplicate source %q", e.source)
+			}
+
+			if seenManaged[e.managed] {
+				return nil, fmt.Errorf("duplicate managed server name %q", e.managed)
+			}
+
+			seenNames[b.Name] = true
+			seenSources[e.source] = true
+			seenManaged[e.managed] = true
+			proj.mcpServers = append(proj.mcpServers, e)
+		}
 	}
 
 	return proj, nil
@@ -261,6 +310,91 @@ func newEntry(kind entryKind, b entryBlock) (entry, error) {
 	return e, nil
 }
 
+// newMCPEntry validates an mcp_server block. The source is host/namespace/name, and the managed client key is
+// opendepot-<namespace>-<name>.
+func newMCPEntry(b mcpBlock, host string) (entry, error) {
+	if strings.Count(b.Name, "/") != 1 {
+		return entry{}, fmt.Errorf("block label must be namespace/name")
+	}
+
+	src, err := parseSource(host + "/" + b.Name)
+	if err != nil {
+		return entry{}, err
+	}
+
+	if _, err := version.NewConstraint(b.Version); err != nil {
+		return entry{}, fmt.Errorf("invalid version constraint %q: %w", b.Version, err)
+	}
+
+	managed, err := mcpManagedName(src)
+	if err != nil {
+		return entry{}, err
+	}
+
+	if len(b.Targets) == 0 {
+		return entry{}, fmt.Errorf("targets must not be empty")
+	}
+
+	var targets []installTarget
+	seen := map[string]bool{}
+	custom := 0
+	for _, t := range b.Targets {
+		target, err := validMCPTarget(t)
+		if err != nil {
+			return entry{}, err
+		}
+
+		if seen[target.label] {
+			return entry{}, fmt.Errorf("duplicate target %q", t)
+		}
+
+		if target.label == targetCustom {
+			custom++
+		}
+
+		seen[target.label] = true
+		targets = append(targets, target)
+	}
+
+	if custom > 1 {
+		return entry{}, fmt.Errorf("at most one custom path is allowed per mcp_server")
+	}
+
+	return entry{
+		kind:       kindMCP,
+		name:       src.name,
+		source:     host + "/" + b.Name,
+		constraint: b.Version,
+		managed:    managed,
+		mcpTargets: targets,
+	}, nil
+}
+
+// validMCPTarget resolves one mcp_server target. The named targets map to project-level config files. A custom
+// target is a relative .json or .toml path inside the project that is not one of the named files.
+func validMCPTarget(t string) (installTarget, error) {
+	if p, ok := mcpNamedPaths[t]; ok {
+		return installTarget{label: t, path: p}, nil
+	}
+
+	clean := filepath.Clean(t)
+	if !filepath.IsLocal(clean) || clean == "." || clean == agentsMDFile || clean == configFileName || clean == lockFileName {
+		return installTarget{}, fmt.Errorf("target %q must be copilot, claude, codex, or a relative .json or .toml path inside the project", t)
+	}
+
+	if !strings.HasSuffix(clean, ".json") && !strings.HasSuffix(clean, ".toml") {
+		return installTarget{}, fmt.Errorf("target %q must be copilot, claude, codex, or a relative .json or .toml path inside the project", t)
+	}
+
+	for _, p := range mcpNamedPaths {
+		if p == clean {
+			return installTarget{}, fmt.Errorf("target %q is a named target; use its name instead", t)
+		}
+	}
+
+	return installTarget{label: targetCustom, path: clean}, nil
+}
+
 // installTarget is a resolved install destination. The label is recorded in the lock file.
 type installTarget struct {
 	label string
@@ -271,6 +405,10 @@ type installTarget struct {
 // The copilot, claude, and codex targets are user-level folders under the home directory. Agent targets
 // are filtered by entry format once the archive is staged. See agentTargetAccepts.
 func (p *project) installTargets(e entry) ([]installTarget, error) {
+	if e.kind == kindMCP {
+		return e.mcpTargets, nil
+	}
+
 	if e.path != "" {
 		return []installTarget{{label: targetCustom, path: e.path}}, nil
 	}

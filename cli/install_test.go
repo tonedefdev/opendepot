@@ -46,12 +46,14 @@ type fakeRegistry struct {
 }
 
 type fakeVersion struct {
-	version   string
-	yanked    bool
-	blocked   bool
-	assessed  bool
-	protocols []string
-	filename  string
+	version      string
+	yanked       bool
+	blocked      bool
+	assessed     bool
+	protocols    []string
+	filename     string
+	ociReference string
+	ociDigest    string
 }
 
 func newTestKey(t *testing.T, name string) *openpgp.Entity {
@@ -118,6 +120,12 @@ func (f *fakeRegistry) publish(t *testing.T, kind entryKind, name string, releas
 	}
 
 	f.resign(t)
+}
+
+// publishImage adds a release that the registry serves as an OCI image reference with no archive.
+func (f *fakeRegistry) publishImage(name, version, reference, digest string) {
+	key := kindMCP.plural() + "/" + name
+	f.packages[key] = append(f.packages[key], fakeVersion{version: version, protocols: []string{"1.0"}, ociReference: reference, ociDigest: digest})
 }
 
 func (f *fakeRegistry) resign(t *testing.T) {
@@ -300,8 +308,23 @@ func (f *fakeRegistry) serve(w http.ResponseWriter, r *http.Request) {
 			}
 
 			kind := kindAgent
-			if parts[1] == "skills" {
+			switch parts[1] {
+			case "skills":
 				kind = kindSkill
+			case "mcpservers":
+				kind = kindMCP
+			}
+
+			if v.ociDigest != "" {
+				writeJSON(w, map[string]any{
+					"protocols":    v.protocols,
+					"kind":         kind.singular(),
+					"name":         parts[2],
+					"version":      v.version,
+					"ociReference": v.ociReference,
+					"ociDigest":    v.ociDigest,
+				})
+				return
 			}
 
 			writeJSON(w, map[string]any{

@@ -78,6 +78,33 @@ func pagedHandler(t *testing.T, all []map[string]any, seenPages *[]int, seenName
 	}
 }
 
+func TestListMCPServersFiltersKind(t *testing.T) {
+	all := []map[string]any{
+		catalogEntry("mcpserver", "acme", "tool", "available"),
+		catalogEntry("skill", "acme", "lint", "available"),
+		catalogEntry("mcpserver", "acme", "search", "available"),
+	}
+
+	var pages []int
+	var namespaces []string
+	a, host := catalogServer(t, pagedHandler(t, all, &pages, &namespaces))
+
+	if err := a.listCatalog(context.Background(), kindMCP, listOptions{registry: host}); err != nil {
+		t.Fatal(err)
+	}
+
+	out := a.out.(*bytes.Buffer).String()
+	for _, name := range []string{"acme/tool", "acme/search"} {
+		if !strings.Contains(out, name) {
+			t.Fatalf("output missing %s:\n%s", name, out)
+		}
+	}
+
+	if strings.Contains(out, "acme/lint") {
+		t.Fatalf("skill listed under mcpservers:\n%s", out)
+	}
+}
+
 func TestListFollowsEveryPageAndFiltersKind(t *testing.T) {
 	all := []map[string]any{
 		catalogEntry("skill", "acme", "lint", "available"),

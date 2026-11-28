@@ -16,11 +16,13 @@ require (
 	github.com/ProtonMail/go-crypto v1.5.2
 	github.com/hashicorp/go-version v1.8.0
 	github.com/hashicorp/hcl/v2 v2.24.0
+	github.com/pelletier/go-toml/v2 v2.4.3
 	github.com/spf13/cobra v1.10.2
 	github.com/tonedefdev/opendepot/api/v1alpha1 v0.2.7
 	github.com/tonedefdev/opendepot/pkg/agentassembly v0.0.0-00010101000000-000000000000
 	github.com/tonedefdev/opendepot/pkg/agentspec v0.0.0-00010101000000-000000000000
 	github.com/tonedefdev/opendepot/pkg/archive v0.0.0-00010101000000-000000000000
+	github.com/tonedefdev/opendepot/pkg/mcp v0.0.0-00010101000000-000000000000
 	github.com/zclconf/go-cty v1.19.0
 	golang.org/x/mod v0.41.0
 	k8s.io/apimachinery v0.35.4
@@ -40,7 +42,6 @@ require (
 	github.com/mitchellh/go-wordwrap v1.0.1 // indirect
 	github.com/modern-go/concurrent v0.0.0-20180306012644-bacd9c7ef1dd // indirect
 	github.com/modern-go/reflect2 v1.0.3-0.20250322232337-35a7c28c31ee // indirect
-	github.com/pelletier/go-toml/v2 v2.4.3 // indirect
 	github.com/spf13/pflag v1.0.9 // indirect
 	github.com/x448/float16 v0.8.4 // indirect
 	go.yaml.in/yaml/v2 v2.4.3 // indirect

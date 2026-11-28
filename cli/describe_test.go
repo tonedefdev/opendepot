@@ -12,6 +12,32 @@ import (
 	"testing"
 )
 
+func TestDescribeMCPServerRequestsMCPPath(t *testing.T) {
+	var requested string
+	a, host := catalogServer(t, func(w http.ResponseWriter, r *http.Request) {
+		requested = r.URL.Path
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"kind": kindMCP.singular(), "namespace": "acme", "name": "tool",
+			"versions": []map[string]any{{"version": "1.0.0", "synced": true}},
+		})
+	})
+
+	if err := a.describeResource(context.Background(), kindMCP, "acme/tool", host, false); err != nil {
+		t.Fatal(err)
+	}
+
+	if want := "/opendepot/ui/v1/resources/acme/mcpserver/tool"; requested != want {
+		t.Fatalf("path = %q, want %q", requested, want)
+	}
+
+	out := fmt.Sprint(a.out)
+	for _, want := range []string{"◆ acme/tool", "mcpserver", "1.0.0 · synced"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q:\n%s", want, out)
+		}
+	}
+}
+
 func TestDescribeResourceShowsVersionsAndAssessment(t *testing.T) {
 	for _, kind := range []entryKind{kindSkill, kindAgent} {
 		t.Run(kind.singular(), func(t *testing.T) {

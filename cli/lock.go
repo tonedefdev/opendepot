@@ -15,18 +15,23 @@ import (
 const lockFileName = "opendepot.lock.hcl"
 
 type lockFile struct {
-	Skills []lockEntry `hcl:"agent_skill,block"`
-	Agents []lockEntry `hcl:"agent,block"`
+	Skills     []lockEntry `hcl:"agent_skill,block"`
+	Agents     []lockEntry `hcl:"agent,block"`
+	MCPServers []lockEntry `hcl:"mcp_server,block"`
 }
 
+// lockEntry records one resolved source. Archived sources (skills, agents, and archived MCP servers) record
+// signing_key, signature_hash, and hashes. Image MCP servers record oci_digest and oci_reference instead.
 type lockEntry struct {
-	Source      string          `hcl:"source,label"`
-	Version     string          `hcl:"version"`
-	Constraints string          `hcl:"constraints"`
-	SigningKey  string          `hcl:"signing_key"`
-	Signature   string          `hcl:"signature_hash"`
-	Hashes      []string        `hcl:"hashes"`
-	Installed   []lockInstalled `hcl:"installed,block"`
+	Source       string          `hcl:"source,label"`
+	Version      string          `hcl:"version"`
+	Constraints  string          `hcl:"constraints"`
+	SigningKey   string          `hcl:"signing_key,optional"`
+	Signature    string          `hcl:"signature_hash,optional"`
+	Hashes       []string        `hcl:"hashes,optional"`
+	OCIDigest    string          `hcl:"oci_digest,optional"`
+	OCIReference string          `hcl:"oci_reference,optional"`
+	Installed    []lockInstalled `hcl:"installed,block"`
 }
 
 type lockInstalled struct {
@@ -37,7 +42,7 @@ type lockInstalled struct {
 
 // find returns the lock entry for a source address.
 func (l *lockFile) find(source string) (lockEntry, bool) {
-	for _, list := range [][]lockEntry{l.Skills, l.Agents} {
+	for _, list := range [][]lockEntry{l.Skills, l.Agents, l.MCPServers} {
 		for _, e := range list {
 			if e.Source == source {
 				return e, true
@@ -89,7 +94,7 @@ func renderLock(lock *lockFile) []byte {
 	for _, group := range []struct {
 		block   string
 		entries []lockEntry
-	}{{"agent_skill", lock.Skills}, {"agent", lock.Agents}} {
+	}{{"agent_skill", lock.Skills}, {"agent", lock.Agents}, {"mcp_server", lock.MCPServers}} {
 		entries := append([]lockEntry(nil), group.entries...)
 		sort.Slice(entries, func(i, j int) bool { return entries[i].Source < entries[j].Source })
 		for _, e := range entries {
@@ -110,9 +115,14 @@ func appendLockBlock(body *hclwrite.Body, blockType string, e lockEntry) {
 	bb := block.Body()
 	bb.SetAttributeValue("version", cty.StringVal(e.Version))
 	bb.SetAttributeValue("constraints", cty.StringVal(e.Constraints))
-	bb.SetAttributeValue("signing_key", cty.StringVal(e.SigningKey))
-	bb.SetAttributeValue("signature_hash", cty.StringVal(e.Signature))
-	bb.SetAttributeValue("hashes", stringList(e.Hashes))
+	if e.OCIReference != "" {
+		bb.SetAttributeValue("oci_digest", cty.StringVal(e.OCIDigest))
+		bb.SetAttributeValue("oci_reference", cty.StringVal(e.OCIReference))
+	} else {
+		bb.SetAttributeValue("signing_key", cty.StringVal(e.SigningKey))
+		bb.SetAttributeValue("signature_hash", cty.StringVal(e.Signature))
+		bb.SetAttributeValue("hashes", stringList(e.Hashes))
+	}
 
 	installed := append([]lockInstalled(nil), e.Installed...)
 	sort.Slice(installed, func(i, j int) bool { return installed[i].Target < installed[j].Target })
