@@ -1,11 +1,101 @@
 package main
 
 import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tonedefdev/opendepot/pkg/agentspec"
+	"sigs.k8s.io/yaml"
 )
 
 const testSource = "registry.example.com/acme/lint"
+
+const shippedSkillPath = "../docs/guides/opendepot-cli/SKILL.md"
+
+type skillFrontmatter struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
+// parseSkillFrontmatter decodes the YAML between the opening and closing --- fences of a SKILL.md.
+func parseSkillFrontmatter(content string) (skillFrontmatter, error) {
+	var fm skillFrontmatter
+	const fence = "---\n"
+	if !strings.HasPrefix(content, fence) {
+		return fm, errors.New("missing opening --- fence")
+	}
+
+	rest := content[len(fence):]
+	end := strings.Index(rest, "\n---\n")
+	if end < 0 {
+		return fm, errors.New("missing closing --- fence")
+	}
+
+	if err := yaml.Unmarshal([]byte(rest[:end]), &fm); err != nil {
+		return fm, fmt.Errorf("frontmatter is not valid YAML: %w", err)
+	}
+
+	return fm, nil
+}
+
+func TestShippedSkillFrontmatterIsValid(t *testing.T) {
+	content, err := os.ReadFile(shippedSkillPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", shippedSkillPath, err)
+	}
+
+	fm, err := parseSkillFrontmatter(string(content))
+	if err != nil {
+		t.Fatalf("%s: %v", shippedSkillPath, err)
+	}
+
+	if want := filepath.Base(filepath.Dir(shippedSkillPath)); fm.Name != want {
+		t.Fatalf("name = %q, want %q", fm.Name, want)
+	}
+
+	if strings.TrimSpace(fm.Description) == "" {
+		t.Fatal("description is empty")
+	}
+
+	if len(fm.Description) > agentspec.MaxDescriptionLength {
+		t.Fatalf("description is %d bytes, limit is %d", len(fm.Description), agentspec.MaxDescriptionLength)
+	}
+
+	if !strings.Contains(fm.Description, "opendepot suggest") {
+		t.Fatalf("description does not tell agents to run opendepot suggest:\n%s", fm.Description)
+	}
+}
+
+func TestSkillFrontmatterRejectsUnquotedColon(t *testing.T) {
+	broken := "---\nname: opendepot-cli\ndescription: Use when: a task needs a skill\n---\n\n# OpenDepot CLI\n"
+	if _, err := parseSkillFrontmatter(broken); err == nil {
+		t.Fatal("expected an unquoted ': ' in description to fail YAML parsing")
+	}
+
+	quoted := strings.Replace(broken, "description: Use when: a task needs a skill", `description: "Use when: a task needs a skill"`, 1)
+	fm, err := parseSkillFrontmatter(quoted)
+	if err != nil {
+		t.Fatalf("quoted description failed to parse: %v", err)
+	}
+
+	if fm.Description != "Use when: a task needs a skill" {
+		t.Fatalf("description = %q", fm.Description)
+	}
+}
+
+func TestSkillFrontmatterRequiresFences(t *testing.T) {
+	if _, err := parseSkillFrontmatter("name: opendepot-cli\n"); err == nil {
+		t.Fatal("expected a missing opening fence to fail")
+	}
+
+	if _, err := parseSkillFrontmatter("---\nname: opendepot-cli\n"); err == nil {
+		t.Fatal("expected a missing closing fence to fail")
+	}
+}
 
 func TestAgentsMDMarkersIdempotent(t *testing.T) {
 	desired := map[string]string{testSource: canonicalInner("body\n")}
