@@ -102,6 +102,19 @@ rules:
   - get
   - list
   - watch
+- apiGroups:
+  - opendepot.defdev.io
+  resources:
+  - schematics
+  verbs:
+  - get
+  - list
+  - watch
+  {{- if dig "schematicManagement" "enabled" true .Values.server }}
+  - create
+  - update
+  - delete
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: {{ if .Values.rbac.scopeToNamespace }}RoleBinding{{ else }}ClusterRoleBinding{{ end }}

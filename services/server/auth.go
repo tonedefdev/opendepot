@@ -504,6 +504,20 @@ func isResourceAllowed(binding *opendepotv1alpha1.GroupBinding, resourceType, re
 				return true
 			}
 		}
+	case "schematic":
+		for _, pattern := range binding.Spec.SchematicResources {
+			matched, err := path.Match(pattern, resourceName)
+			if err != nil {
+				logger.Error("auth: GroupBinding carries a malformed schematic resource pattern",
+					"groupBinding", binding.Name, "pattern", pattern, "error", err)
+
+				continue
+			}
+
+			if matched {
+				return true
+			}
+		}
 	}
 
 	return false
