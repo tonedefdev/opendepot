@@ -19,6 +19,7 @@ require (
 	github.com/tonedefdev/opendepot/api/v1alpha1 v0.2.7
 	github.com/tonedefdev/opendepot/pkg/agentassembly v0.0.0
 	github.com/tonedefdev/opendepot/pkg/hclschema v0.0.0
+	github.com/tonedefdev/opendepot/pkg/jev v0.0.0
 	github.com/tonedefdev/opendepot/pkg/mcp v0.0.0
 	github.com/tonedefdev/opendepot/pkg/oci v0.0.0
 	github.com/tonedefdev/opendepot/pkg/schematic v0.0.0
@@ -34,6 +35,8 @@ require (
 replace github.com/tonedefdev/opendepot/pkg/agentassembly => ../../pkg/agentassembly
 
 replace github.com/tonedefdev/opendepot/pkg/hclschema => ../../pkg/hclschema
+
+replace github.com/tonedefdev/opendepot/pkg/jev => ../../pkg/jev
 
 replace github.com/tonedefdev/opendepot/pkg/mcp => ../../pkg/mcp
 
