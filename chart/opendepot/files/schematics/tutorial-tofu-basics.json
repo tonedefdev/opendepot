@@ -1,0 +1,95 @@
+{
+  "assemblyKind": "Tofu",
+  "schemaVersion": "opendepot.schematic.v1",
+  "displayName": "Tutorial: Tofu basics",
+  "description": "A tutorial canvas with one variable, a placeholder S3 bucket module repeated with for_each, and a placeholder AWS provider. Placeholders are samples and cannot be exported to OpenTofu files.",
+  "tags": ["tutorial", "tofu", "for-each"],
+  "tutorial": true,
+  "document": {
+    "schemaVersion": "assembly.export.v1",
+    "variables": [
+      {
+        "nodeId": "bucket-names",
+        "name": "bucket_names",
+        "type": { "kind": "set", "element": { "kind": "string" } },
+        "description": "Names of the buckets to create."
+      }
+    ],
+    "modules": [
+      {
+        "nodeId": "s3-bucket",
+        "namespace": "acme",
+        "name": "s3-bucket",
+        "version": "1.2.3",
+        "localName": "buckets",
+        "values": {
+          "bucket_name": {
+            "kind": "scalar",
+            "value": { "mode": "literal", "literal": "each.value" }
+          }
+        },
+        "multiplicity": {
+          "kind": "for_each",
+          "variableNodeId": "bucket-names"
+        },
+        "providerBindings": {
+          "aws": { "providerNodeId": "aws" }
+        }
+      }
+    ],
+    "providers": [
+      {
+        "nodeId": "aws",
+        "namespace": "hashicorp",
+        "name": "aws",
+        "providerNamespace": "hashicorp",
+        "providerName": "aws",
+        "version": "6.60.0",
+        "localName": "aws",
+        "configuration": {
+          "arguments": {
+            "region": { "mode": "literal", "literal": "\"us-east-1\"" }
+          }
+        }
+      }
+    ],
+    "placeholders": {
+      "s3-bucket": {
+        "description": "Sample S3 bucket module. Replace it with a published module before you export.",
+        "contract": {
+          "schemaVersion": "assembly.module.v1",
+          "module": {
+            "namespace": "acme",
+            "name": "s3-bucket",
+            "provider": "aws",
+            "version": "1.2.3"
+          },
+          "source": "registry.opentofu.org/acme/s3-bucket/aws",
+          "requiredProviders": [
+            { "localName": "aws", "source": "hashicorp/aws", "versionConstraint": ">= 6.0.0" }
+          ],
+          "variables": [
+            {
+              "name": "bucket_name",
+              "type": "string",
+              "required": true,
+              "description": "Name of the bucket."
+            }
+          ],
+          "outputs": [
+            {
+              "name": "bucket_arn",
+              "type": "string",
+              "confidence": "high"
+            }
+          ],
+          "compatibility": { "grade": "full" },
+          "provenance": { "derivedAt": "2026-01-01T00:00:00Z" }
+        }
+      },
+      "aws": {
+        "description": "Sample AWS provider. Configure it with your own region and credentials path."
+      }
+    }
+  }
+}

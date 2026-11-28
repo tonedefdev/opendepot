@@ -1,0 +1,59 @@
+{
+  "assemblyKind": "Agent",
+  "schemaVersion": "opendepot.schematic.v1",
+  "displayName": "Code review loop",
+  "description": "A coder agent hands its change to a reviewer as a subagent. The reviewer sends the change back to the coder with a retry of at most three iterations until the review comments are resolved.",
+  "tags": ["agent", "code-review", "retry"],
+  "tutorial": false,
+  "document": {
+    "target": "copilot",
+    "nodes": [
+      {
+        "id": "coder",
+        "kind": "agent",
+        "ref": { "namespace": "acme", "name": "coder", "version": "1.0.0" },
+        "entry": true,
+        "label": "Writes the change"
+      },
+      {
+        "id": "reviewer",
+        "kind": "agent",
+        "ref": { "namespace": "acme", "name": "code-reviewer", "version": "2.0.1" },
+        "entry": false,
+        "label": "Reviews the change"
+      },
+      {
+        "id": "github",
+        "kind": "mcpServer",
+        "ref": { "namespace": "acme", "name": "github", "version": "1.0.0" },
+        "entry": false,
+        "label": "GitHub"
+      }
+    ],
+    "links": [
+      {
+        "id": "calls-github",
+        "from": "coder",
+        "to": "github",
+        "type": "calls",
+        "tools": ["get_pull_request", "create_pull_request_review"]
+      },
+      {
+        "id": "delegate-review",
+        "from": "coder",
+        "to": "reviewer",
+        "type": "delegates",
+        "mode": "subagent",
+        "context": "summary"
+      },
+      {
+        "id": "retry-review",
+        "from": "reviewer",
+        "to": "coder",
+        "type": "retry",
+        "maxIterations": 3,
+        "until": "all review comments are resolved"
+      }
+    ]
+  }
+}

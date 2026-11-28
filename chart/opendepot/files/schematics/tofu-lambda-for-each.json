@@ -1,0 +1,61 @@
+{
+  "assemblyKind": "Tofu",
+  "schemaVersion": "opendepot.schematic.v1",
+  "displayName": "Lambda functions with for_each",
+  "description": "Deploys one AWS Lambda function per entry in a map variable, using the terraform-aws-modules Lambda module and the AWS provider.",
+  "tags": ["lambda", "aws", "for-each"],
+  "tutorial": false,
+  "document": {
+    "schemaVersion": "assembly.export.v1",
+    "variables": [
+      {
+        "nodeId": "lambda-functions",
+        "name": "lambda_functions",
+        "type": { "kind": "map", "element": { "kind": "string" } },
+        "description": "Map of function names to runtimes."
+      }
+    ],
+    "modules": [
+      {
+        "nodeId": "lambda",
+        "namespace": "terraform-aws-modules",
+        "name": "lambda",
+        "version": "7.20.1",
+        "localName": "lambda",
+        "values": {
+          "function_name": {
+            "kind": "scalar",
+            "value": { "mode": "literal", "literal": "each.key" }
+          },
+          "runtime": {
+            "kind": "scalar",
+            "value": { "mode": "literal", "literal": "each.value" }
+          }
+        },
+        "multiplicity": {
+          "kind": "for_each",
+          "variableNodeId": "lambda-functions"
+        },
+        "providerBindings": {
+          "aws": { "providerNodeId": "aws" }
+        }
+      }
+    ],
+    "providers": [
+      {
+        "nodeId": "aws",
+        "namespace": "hashicorp",
+        "name": "aws",
+        "providerNamespace": "hashicorp",
+        "providerName": "aws",
+        "version": "6.60.0",
+        "localName": "aws",
+        "configuration": {
+          "arguments": {
+            "region": { "mode": "literal", "literal": "\"us-east-1\"" }
+          }
+        }
+      }
+    ]
+  }
+}

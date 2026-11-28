@@ -14,6 +14,13 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package schematic is the home of built-in Schematic support.
-// It is an empty skeleton until its implementation lands.
+// Package schematic validates Schematic documents and moves them in and out of portable bundles.
+//
+// A Schematic document is either an agent assembly (assemblyKind "Agent", checked by pkg/agentassembly) or an
+// OpenTofu assembly (assemblyKind "Tofu", checked by pkg/hclschema/assemblyexport). ValidateDocument dispatches to
+// the matching validator and maps its diagnostics onto v1alpha1.SchematicDiagnostic.
+//
+// A bundle wraps a document with metadata and a sha256 digest of the canonical JSON of the document. ExportBundle
+// sanitizes a document before it is bundled. ParseAndValidateBundle treats its input as untrusted and checks size
+// limits, unknown fields, the digest, metadata, and the document itself.
 package schematic
