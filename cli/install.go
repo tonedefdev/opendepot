@@ -12,6 +12,7 @@ import (
 
 	"github.com/tonedefdev/opendepot/pkg/agentspec"
 	"github.com/tonedefdev/opendepot/pkg/archive"
+	"github.com/tonedefdev/opendepot/pkg/mcp"
 
 	opendepotv1alpha1 "github.com/tonedefdev/opendepot/api/v1alpha1"
 )
@@ -42,6 +43,11 @@ type stagedEntry struct {
 	targets          []installTarget
 	assessment       *opendepotv1alpha1.JevAssessment
 	fallback         []unavailableCandidate
+	launch           mcp.LaunchDescriptor
+	vendorDir        string
+	image            bool
+	ociReference     string
+	ociDigest        string
 }
 
 func (s *stagedEntry) bodyPath() string {
@@ -292,6 +298,32 @@ func (a *app) stage(ctx context.Context, regs *registries, tmp string, e entry, 
 		return nil, fmt.Errorf("registry metadata does not describe %s@%s", src.name, chosen)
 	}
 
+	if e.kind == kindMCP && meta.OCIDigest != "" {
+		launch, err := imageLaunch(meta.OCIReference, meta.OCIDigest)
+		if err != nil {
+			return nil, err
+		}
+
+		if prev != nil && prev.Version == chosen && prev.OCIDigest != "" && prev.OCIDigest != meta.OCIDigest {
+			return nil, fmt.Errorf("image digest %s does not match the oci_digest recorded in the lock file", meta.OCIDigest)
+		}
+
+		return &stagedEntry{
+			entry:            e,
+			pkgName:          src.name,
+			version:          chosen,
+			latest:           latest,
+			latestNeedsOlder: latestNeedsOlder,
+			targets:          targets,
+			assessment:       meta.Assessment,
+			fallback:         choice.skipped,
+			launch:           launch,
+			image:            true,
+			ociReference:     meta.OCIReference,
+			ociDigest:        meta.OCIDigest,
+		}, nil
+	}
+
 	if meta.SigningKeys == nil {
 		return nil, fmt.Errorf("registry advertised no signing keys")
 	}
@@ -407,6 +439,17 @@ func (a *app) stage(ctx context.Context, regs *registries, tmp string, e entry, 
 		fallback:         choice.skipped,
 	}
 
+	if staged.kind == kindMCP {
+		staged.vendorDir = mcpVendorDir(src, chosen)
+		staged.launch, err = readMCPLaunch(root, staged.vendorDir)
+		if err != nil {
+			return nil, err
+		}
+
+		staged.assessment = meta.Assessment
+		return staged, nil
+	}
+
 	if staged.kind == kindAgent {
 		entryPath, err := agentspec.FindAgentEntry(root, src.name)
 		if err != nil {
@@ -505,7 +548,8 @@ func (a *app) applyProject(ctx context.Context, opts applyOptions) error {
 
 	regs := a.newRegistries()
 	var staged []*stagedEntry
-	for _, e := range proj.entries {
+	all := append(append([]entry{}, proj.entries...), proj.mcpServers...)
+	for _, e := range all {
 		targets, err := proj.installTargets(e)
 		if err != nil {
 			return err
@@ -550,13 +594,17 @@ func (a *app) applyProject(ctx context.Context, opts applyOptions) error {
 
 			newPaths[filepath.Clean(t.path)] = true
 		}
+
+		if s.kind == kindMCP && !s.image {
+			newPaths[filepath.Clean(s.vendorDir)] = true
+		}
 	}
 
 	var stale []string
 	for _, group := range []struct {
 		kind    entryKind
 		entries []lockEntry
-	}{{kindSkill, prev.Skills}, {kindAgent, prev.Agents}} {
+	}{{kindSkill, prev.Skills}, {kindAgent, prev.Agents}, {kindMCP, prev.MCPServers}} {
 		for _, e := range group.entries {
 			for _, in := range e.Installed {
 				if in.Target == targetAgentsMD {
@@ -566,6 +614,10 @@ func (a *app) applyProject(ctx context.Context, opts applyOptions) error {
 
 				if !safeInstallPath(in.Path) {
 					return fmt.Errorf("lock file records unsafe path %q", in.Path)
+				}
+
+				if group.kind == kindMCP && in.Target != targetVendor {
+					continue
 				}
 
 				if !newPaths[filepath.Clean(in.Path)] {
@@ -606,6 +658,10 @@ func (a *app) applyProject(ctx context.Context, opts applyOptions) error {
 	}
 
 	for _, s := range staged {
+		if s.kind == kindMCP {
+			continue
+		}
+
 		for _, t := range s.targets {
 			if t.label == targetAgentsMD {
 				continue
@@ -627,6 +683,10 @@ func (a *app) applyProject(ctx context.Context, opts applyOptions) error {
 				return fmt.Errorf("%s: install to %s: %w", s.source, t.path, err)
 			}
 		}
+	}
+
+	if err := a.installMCP(staged, prev); err != nil {
+		return err
 	}
 
 	for _, p := range stale {
@@ -656,6 +716,23 @@ func (a *app) applyProject(ctx context.Context, opts applyOptions) error {
 
 	lock := &lockFile{}
 	for _, s := range staged {
+		if s.kind == kindMCP {
+			le, err := a.mcpLockEntry(s)
+			if err != nil {
+				return fmt.Errorf("%s: %w", s.source, err)
+			}
+
+			lock.MCPServers = append(lock.MCPServers, le)
+			labels := make([]string, 0, len(le.Installed))
+			for _, in := range le.Installed {
+				labels = append(labels, in.Target)
+			}
+
+			st := newStyler(a.out)
+			fmt.Fprintf(a.out, "%s Installed %s@%s → %s\n", st.paint(ansiGreen, "✓"), s.source, s.version, strings.Join(labels, ", "))
+			continue
+		}
+
 		le := lockEntry{
 			Source:      s.source,
 			Version:     s.version,
@@ -790,6 +867,12 @@ func (a *app) verifyProject() error {
 
 	for _, e := range lock.Agents {
 		check(kindAgent, e)
+	}
+
+	for _, e := range lock.MCPServers {
+		n, fails := a.verifyMCP(e)
+		checked += n
+		failures = append(failures, fails...)
 	}
 
 	if len(failures) > 0 {

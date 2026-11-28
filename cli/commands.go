@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"io"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -12,19 +13,23 @@ import (
 type app struct {
 	in         *bufio.Reader
 	out        io.Writer
+	errOut     io.Writer
 	httpClient *http.Client
 	scheme     string
 	dir        string
 	tokenFor   func(host string) string
+	exit       func(code int)
 }
 
 func newRootCommand(in io.Reader, out, errOut io.Writer) *cobra.Command {
 	a := &app{
 		in:         bufio.NewReader(in),
 		out:        out,
+		errOut:     errOut,
 		httpClient: &http.Client{Timeout: 2 * time.Minute},
 		scheme:     "https",
 		dir:        ".",
+		exit:       os.Exit,
 	}
 
 	root := &cobra.Command{
@@ -124,6 +129,13 @@ func newRootCommand(in io.Reader, out, errOut io.Writer) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.listCatalog(cmd.Context(), kindAgent, listOpts)
 		},
+	}, &cobra.Command{
+		Use:   "mcpservers",
+		Short: "List the MCP servers available from a registry",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return a.listCatalog(cmd.Context(), kindMCP, listOpts)
+		},
 	})
 	root.AddCommand(listCmd)
 
@@ -150,8 +162,39 @@ func newRootCommand(in io.Reader, out, errOut io.Writer) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.describeResource(cmd.Context(), kindAgent, args[0], describeRegistry, describeJSON)
 		},
+	}, &cobra.Command{
+		Use:   "mcpserver <namespace/name>",
+		Short: "Show details for one MCP server",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return a.describeResource(cmd.Context(), kindMCP, args[0], describeRegistry, describeJSON)
+		},
 	})
 	root.AddCommand(describeCmd)
+
+	var suggestOpts suggestOptions
+	suggestCmd := &cobra.Command{
+		Use:   "suggest <task>",
+		Short: "Suggest skills, agents, or MCP servers for a task",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return a.suggest(cmd.Context(), args[0], suggestOpts)
+		},
+	}
+
+	suggestCmd.Flags().StringVar(&suggestOpts.kind, "kind", suggestKindAny, "kind to suggest: skill, agent, mcpserver, or any")
+	suggestCmd.Flags().StringVar(&suggestOpts.registry, "registry", "", "registry host to query; defaults to the project registry")
+	suggestCmd.Flags().BoolVar(&suggestOpts.json, "json", false, "print the suggestions as JSON")
+	root.AddCommand(suggestCmd)
+
+	assemblyCmd := &cobra.Command{
+		Use:   "assembly",
+		Short: "Work with agent assemblies",
+		Args:  cobra.NoArgs,
+	}
+
+	assemblyCmd.AddCommand(assemblyRouteCommand(a))
+	root.AddCommand(assemblyCmd)
 
 	root.AddCommand(&cobra.Command{
 		Use:   "validate [path]",

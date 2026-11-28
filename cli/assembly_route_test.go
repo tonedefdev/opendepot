@@ -1,0 +1,519 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/tonedefdev/opendepot/pkg/agentassembly"
+)
+
+const (
+	routePlanner  = "planner"
+	routeWorker   = "worker"
+	routeNotes    = "notes"
+	routeDelegate = "delegate-worker"
+	routeRetry    = "retry-planner"
+)
+
+func routeDoc() agentassembly.Document {
+	ref := func(name string) agentassembly.Ref {
+		return agentassembly.Ref{Namespace: "acme", Name: name, Version: "1.0.0"}
+	}
+
+	return agentassembly.Document{
+		Target: agentassembly.TargetCopilot,
+		Nodes: []agentassembly.Node{
+			{ID: routePlanner, Kind: agentassembly.KindAgent, Ref: ref(routePlanner), Entry: true, Label: "Planner"},
+			{ID: routeWorker, Kind: agentassembly.KindAgent, Ref: ref(routeWorker), Label: "Worker"},
+			{ID: routeNotes, Kind: agentassembly.KindSkill, Ref: ref(routeNotes), Label: "Notes"},
+		},
+		Links: []agentassembly.Link{
+			{ID: "uses-notes", From: routePlanner, To: routeNotes, Type: agentassembly.LinkUses},
+			{ID: routeDelegate, From: routePlanner, To: routeWorker, Type: agentassembly.LinkDelegates,
+				Mode: agentassembly.ModeSubagent, Context: agentassembly.ContextSummary},
+			{ID: routeRetry, From: routeWorker, To: routePlanner, Type: agentassembly.LinkRetry,
+				MaxIterations: 2, Until: "tests pass"},
+		},
+	}
+}
+
+// writeAssembly writes a valid assembly.json for doc and returns its path.
+func writeAssembly(t *testing.T, doc agentassembly.Document) string {
+	t.Helper()
+	digest, err := agentassembly.Digest(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	raw, err := json.Marshal(agentassembly.AssemblyManifest{Digest: digest, Graph: doc})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	path := filepath.Join(t.TempDir(), "assembly.json")
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	return path
+}
+
+func routeApp(t *testing.T) *app {
+	t.Helper()
+	return &app{
+		in:         bufio.NewReader(strings.NewReader("")),
+		out:        &bytes.Buffer{},
+		errOut:     &bytes.Buffer{},
+		httpClient: &http.Client{},
+		scheme:     "http",
+		dir:        t.TempDir(),
+		exit:       func(int) {},
+	}
+}
+
+func routeOpts(t *testing.T, assembly, from, to string) routeOptions {
+	t.Helper()
+	return routeOptions{
+		assembly: assembly,
+		from:     from,
+		to:       to,
+		state:    filepath.Join(t.TempDir(), "state", "assembly-state.json"),
+		format:   routeFormatText,
+	}
+}
+
+func TestRouteAllowsDeclaredDelegation(t *testing.T) {
+	a := routeApp(t)
+	code, err := a.runAssemblyRoute(context.Background(), routeOpts(t, writeAssembly(t, routeDoc()), routePlanner, routeWorker))
+	if err != nil || code != routeExitAllow {
+		t.Fatalf("code = %d, err = %v", code, err)
+	}
+}
+
+func TestRouteDeniesUndeclaredHandoffWithReason(t *testing.T) {
+	a := routeApp(t)
+	opts := routeOpts(t, writeAssembly(t, routeDoc()), routeWorker, routeNotes)
+	code, err := a.runAssemblyRoute(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if code != routeExitDeny {
+		t.Fatalf("code = %d, want %d", code, routeExitDeny)
+	}
+
+	if stderr := a.errOut.(*bytes.Buffer).String(); !strings.Contains(stderr, "deny (") {
+		t.Fatalf("reason missing on stderr: %q", stderr)
+	}
+}
+
+func TestRouteCopilotHookDenyJSON(t *testing.T) {
+	a := routeApp(t)
+	opts := routeOpts(t, writeAssembly(t, routeDoc()), routeWorker, routeNotes)
+	opts.format = routeFormatCopilot
+	code, err := a.runAssemblyRoute(context.Background(), opts)
+	if err != nil || code != routeExitDeny {
+		t.Fatalf("code = %d, err = %v", code, err)
+	}
+
+	var got map[string]string
+	if err := json.Unmarshal(a.out.(*bytes.Buffer).Bytes(), &got); err != nil {
+		t.Fatalf("stdout is not JSON: %v", err)
+	}
+
+	if got["permissionDecision"] != "deny" || got["permissionDecisionReason"] == "" {
+		t.Fatalf("unexpected hook output %v", got)
+	}
+}
+
+func TestRouteClaudeHookDenyJSON(t *testing.T) {
+	a := routeApp(t)
+	opts := routeOpts(t, writeAssembly(t, routeDoc()), routeWorker, routeNotes)
+	opts.format = routeFormatClaude
+	code, err := a.runAssemblyRoute(context.Background(), opts)
+	if err != nil || code != routeExitDeny {
+		t.Fatalf("code = %d, err = %v", code, err)
+	}
+
+	out := a.out.(*bytes.Buffer).String()
+	if !strings.Contains(out, `"hookSpecificOutput"`) || !strings.Contains(out, `"permissionDecision":"deny"`) {
+		t.Fatalf("unexpected claude hook output %s", out)
+	}
+}
+
+func TestRouteRetryCountersPersistAcrossCalls(t *testing.T) {
+	a := routeApp(t)
+	assembly := writeAssembly(t, routeDoc())
+	opts := routeOpts(t, assembly, routeWorker, routePlanner)
+
+	for i := 1; i <= 2; i++ {
+		code, err := a.runAssemblyRoute(context.Background(), opts)
+		if err != nil || code != routeExitAllow {
+			t.Fatalf("retry %d: code = %d, err = %v", i, code, err)
+		}
+	}
+
+	raw, err := os.ReadFile(opts.state)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !strings.Contains(string(raw), `/retry-planner": 2`) {
+		t.Fatalf("state should record two iterations, got %s", raw)
+	}
+
+	code, err := a.runAssemblyRoute(context.Background(), opts)
+	if err != nil || code != routeExitDeny {
+		t.Fatalf("retry beyond maxIterations: code = %d, err = %v", code, err)
+	}
+}
+
+func TestRouteDelegationDoesNotWriteState(t *testing.T) {
+	a := routeApp(t)
+	opts := routeOpts(t, writeAssembly(t, routeDoc()), routePlanner, routeWorker)
+	if _, err := a.runAssemblyRoute(context.Background(), opts); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := os.Stat(opts.state); !os.IsNotExist(err) {
+		t.Fatalf("delegation must not create state, stat err = %v", err)
+	}
+}
+
+func TestRouteDigestMismatchDenies(t *testing.T) {
+	doc := routeDoc()
+	path := writeAssembly(t, doc)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tampered := strings.Replace(string(raw), `"Notes"`, `"Tampered"`, 1)
+	if err := os.WriteFile(path, []byte(tampered), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	a := routeApp(t)
+	code, err := a.runAssemblyRoute(context.Background(), routeOpts(t, path, routePlanner, routeWorker))
+	if err != nil || code != routeExitDeny {
+		t.Fatalf("code = %d, err = %v", code, err)
+	}
+}
+
+func TestRouteOperationalErrors(t *testing.T) {
+	dir := t.TempDir()
+	badJSON := filepath.Join(dir, "bad.json")
+	if err := os.WriteFile(badJSON, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	badState := filepath.Join(dir, "state.json")
+	if err := os.WriteFile(badState, []byte("[1]"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name string
+		opts func(t *testing.T) routeOptions
+	}{
+		{"missing assembly", func(t *testing.T) routeOptions {
+			return routeOpts(t, filepath.Join(dir, "missing.json"), routePlanner, routeWorker)
+		}},
+		{"invalid assembly json", func(t *testing.T) routeOptions {
+			return routeOpts(t, badJSON, routePlanner, routeWorker)
+		}},
+		{"invalid state json", func(t *testing.T) routeOptions {
+			opts := routeOpts(t, writeAssembly(t, routeDoc()), routeWorker, routePlanner)
+			opts.state = badState
+			return opts
+		}},
+		{"unknown format", func(t *testing.T) routeOptions {
+			opts := routeOpts(t, writeAssembly(t, routeDoc()), routePlanner, routeWorker)
+			opts.format = "xml"
+			return opts
+		}},
+		{"state path under a file", func(t *testing.T) routeOptions {
+			opts := routeOpts(t, writeAssembly(t, routeDoc()), routeWorker, routePlanner)
+			opts.state = filepath.Join(badJSON, "state.json")
+			return opts
+		}},
+		{"missing summary file", func(t *testing.T) routeOptions {
+			opts := routeOpts(t, writeAssembly(t, routeDoc()), routeWorker, routePlanner)
+			opts.jev = true
+			opts.summaryFile = filepath.Join(dir, "nope.txt")
+			return opts
+		}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a := routeApp(t)
+			code, err := a.runAssemblyRoute(context.Background(), tt.opts(t))
+			if err == nil || code != routeExitError {
+				t.Fatalf("want operational error, got code %d err %v", code, err)
+			}
+		})
+	}
+}
+
+func TestRouteCommandExitCodes(t *testing.T) {
+	assembly := writeAssembly(t, routeDoc())
+	tests := []struct {
+		name     string
+		args     []string
+		wantExit int
+	}{
+		{"allow exits zero without calling exit", []string{"--from", routePlanner, "--to", routeWorker}, -1},
+		{"deny exits two", []string{"--from", routeWorker, "--to", routeNotes}, routeExitDeny},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a := routeApp(t)
+			exited := -1
+			a.exit = func(code int) { exited = code }
+			cmd := assemblyRouteCommand(a)
+			cmd.SetOut(a.out)
+			cmd.SetErr(a.errOut)
+			args := append([]string{"--assembly", assembly, "--state", filepath.Join(t.TempDir(), "s.json")}, tt.args...)
+			cmd.SetArgs(args)
+			if err := cmd.Execute(); err != nil {
+				t.Fatal(err)
+			}
+
+			if exited != tt.wantExit {
+				t.Fatalf("exit = %d, want %d", exited, tt.wantExit)
+			}
+		})
+	}
+}
+
+func TestRouteCommandRequiresFlags(t *testing.T) {
+	a := routeApp(t)
+	cmd := assemblyRouteCommand(a)
+	cmd.SetArgs([]string{"--from", routePlanner})
+	cmd.SetOut(a.out)
+	cmd.SetErr(a.errOut)
+	if err := cmd.Execute(); err == nil {
+		t.Fatal("expected a missing required flag error")
+	}
+}
+
+func TestRouteCommandReturnsOperationalError(t *testing.T) {
+	a := routeApp(t)
+	cmd := assemblyRouteCommand(a)
+	cmd.SetArgs([]string{"--assembly", filepath.Join(a.dir, "none.json"), "--from", "a", "--to", "b"})
+	cmd.SetOut(a.out)
+	cmd.SetErr(a.errOut)
+	if err := cmd.Execute(); err == nil {
+		t.Fatal("expected an operational error")
+	}
+}
+
+// jevServer serves discovery and the handoff endpoint, returning the handler's status and body for each call.
+func jevServer(t *testing.T, status int, body string, calls *atomic.Int32, gotBody *routeHandoffRequest) (*app, string) {
+	t.Helper()
+	a, host := agentsServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/opendepot/agents/v1/handoff" || r.Method != http.MethodPost {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+
+		calls.Add(1)
+		if gotBody != nil {
+			if err := json.NewDecoder(r.Body).Decode(gotBody); err != nil {
+				t.Errorf("decode handoff body: %v", err)
+			}
+		}
+
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	})
+
+	return a, host
+}
+
+func TestRouteJevStopTurnsAllowIntoDeny(t *testing.T) {
+	var calls atomic.Int32
+	var got routeHandoffRequest
+	a, host := jevServer(t, http.StatusOK, `{"proceed":false,"reason":"enough retries"}`, &calls, &got)
+	summary := filepath.Join(a.dir, "summary.txt")
+	if err := os.WriteFile(summary, []byte(strings.Repeat("s", maxRouteSummary+100)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	opts := routeOpts(t, writeAssembly(t, routeDoc()), routeWorker, routePlanner)
+	opts.jev = true
+	opts.registry = host
+	opts.summaryFile = summary
+	code, err := a.runAssemblyRoute(context.Background(), opts)
+	if err != nil || code != routeExitDeny {
+		t.Fatalf("code = %d, err = %v", code, err)
+	}
+
+	if calls.Load() != 1 || got.LinkID != routeRetry || got.From != routeWorker || got.To != routePlanner {
+		t.Fatalf("handoff not sent correctly: calls=%d body=%+v", calls.Load(), got)
+	}
+
+	if len(got.Summary) != maxRouteSummary || got.AssemblyDigest == "" || len(got.Graph.Nodes) == 0 {
+		t.Fatalf("summary not capped or body incomplete: len=%d", len(got.Summary))
+	}
+
+	if stderr := a.errOut.(*bytes.Buffer).String(); !strings.Contains(stderr, "enough retries") {
+		t.Fatalf("jev reason missing: %q", stderr)
+	}
+}
+
+func TestRouteJevProceedAllowsAndSavesState(t *testing.T) {
+	var calls atomic.Int32
+	a, host := jevServer(t, http.StatusOK, `{"proceed":true}`, &calls, nil)
+	opts := routeOpts(t, writeAssembly(t, routeDoc()), routeWorker, routePlanner)
+	opts.jev = true
+	opts.registry = host
+	code, err := a.runAssemblyRoute(context.Background(), opts)
+	if err != nil || code != routeExitAllow {
+		t.Fatalf("code = %d, err = %v", code, err)
+	}
+
+	if _, err := os.Stat(opts.state); err != nil {
+		t.Fatalf("allowed retry should persist state: %v", err)
+	}
+}
+
+func TestRouteJevFallsBackWhenUnavailable(t *testing.T) {
+	tests := []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"server error", http.StatusServiceUnavailable, `{"error":"jev_unavailable"}`},
+		{"bad body", http.StatusOK, `nope`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var calls atomic.Int32
+			a, host := jevServer(t, tt.status, tt.body, &calls, nil)
+			opts := routeOpts(t, writeAssembly(t, routeDoc()), routePlanner, routeWorker)
+			opts.jev = true
+			opts.registry = host
+			code, err := a.runAssemblyRoute(context.Background(), opts)
+			if err != nil || code != routeExitAllow {
+				t.Fatalf("fallback should keep the deterministic allow, code = %d, err = %v", code, err)
+			}
+		})
+	}
+}
+
+func TestRouteJevUnreachableFallsBack(t *testing.T) {
+	a := routeApp(t)
+	a.scheme = "http"
+	a.httpClient = &http.Client{}
+	opts := routeOpts(t, writeAssembly(t, routeDoc()), routePlanner, routeWorker)
+	opts.jev = true
+	opts.registry = "127.0.0.1:1"
+	code, err := a.runAssemblyRoute(context.Background(), opts)
+	if err != nil || code != routeExitAllow {
+		t.Fatalf("unreachable registry should fall back, code = %d, err = %v", code, err)
+	}
+}
+
+func TestRouteJevWithoutRegistryFallsBack(t *testing.T) {
+	a := routeApp(t)
+	opts := routeOpts(t, writeAssembly(t, routeDoc()), routePlanner, routeWorker)
+	opts.jev = true
+	code, err := a.runAssemblyRoute(context.Background(), opts)
+	if err != nil || code != routeExitAllow {
+		t.Fatalf("code = %d, err = %v", code, err)
+	}
+}
+
+func TestRouteJevIsNotCalledForDeterministicDeny(t *testing.T) {
+	var calls atomic.Int32
+	a, host := jevServer(t, http.StatusOK, `{"proceed":true}`, &calls, nil)
+	opts := routeOpts(t, writeAssembly(t, routeDoc()), routeWorker, routeNotes)
+	opts.jev = true
+	opts.registry = host
+	code, err := a.runAssemblyRoute(context.Background(), opts)
+	if err != nil || code != routeExitDeny {
+		t.Fatalf("code = %d, err = %v", code, err)
+	}
+
+	if calls.Load() != 0 {
+		t.Fatalf("jev must never be asked to override a deny, calls = %d", calls.Load())
+	}
+}
+
+func TestRouteJevStopWithoutReasonUsesDefault(t *testing.T) {
+	var calls atomic.Int32
+	a, host := jevServer(t, http.StatusOK, `{"proceed":false}`, &calls, nil)
+	opts := routeOpts(t, writeAssembly(t, routeDoc()), routeWorker, routePlanner)
+	opts.jev = true
+	opts.registry = host
+	code, err := a.runAssemblyRoute(context.Background(), opts)
+	if err != nil || code != routeExitDeny {
+		t.Fatalf("code = %d, err = %v", code, err)
+	}
+
+	if !strings.Contains(a.errOut.(*bytes.Buffer).String(), "stopping retries") {
+		t.Fatal("default stop reason missing")
+	}
+}
+
+func TestReadRouteSummaryCapsAndHandlesEmpty(t *testing.T) {
+	if s, err := readRouteSummary(""); err != nil || s != "" {
+		t.Fatalf("empty path: %q, %v", s, err)
+	}
+
+	path := filepath.Join(t.TempDir(), "s.txt")
+	if err := os.WriteFile(path, []byte(strings.Repeat("a", maxRouteSummary*2)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := readRouteSummary(path)
+	if err != nil || len(s) != maxRouteSummary {
+		t.Fatalf("len = %d, err = %v", len(s), err)
+	}
+}
+
+func TestLoadRouteStateMissingAndNull(t *testing.T) {
+	s, err := loadRouteState(filepath.Join(t.TempDir(), "none.json"))
+	if err != nil || s == nil || len(s) != 0 {
+		t.Fatalf("missing state: %v, %v", s, err)
+	}
+
+	path := filepath.Join(t.TempDir(), "null.json")
+	if err := os.WriteFile(path, []byte("null"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err = loadRouteState(path)
+	if err != nil || s == nil {
+		t.Fatalf("null state: %v, %v", s, err)
+	}
+}
+
+func TestLoadRouteStateRejectsOversizedFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "big.json")
+	if err := os.WriteFile(path, bytes.Repeat([]byte(" "), maxRouteStateBytes+1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := loadRouteState(path); err == nil {
+		t.Fatal("expected an oversized state error")
+	}
+}
+
+func TestRouteJevTimeoutIsAtMostThreeSeconds(t *testing.T) {
+	if routeJevTimeout > 3*time.Second {
+		t.Fatalf("jev timeout %v must be at most 3s", routeJevTimeout)
+	}
+}

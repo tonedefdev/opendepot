@@ -47,11 +47,23 @@ func (a *app) printPlan(staged []*stagedEntry, prev *lockFile, existing []byte, 
 		le, locked := prev.find(s.source)
 
 		var rows []planRow
+		if s.kind == kindMCP && !s.image {
+			sym, err := a.planVendor(s, lockedInstalledHash(le, locked, targetVendor))
+			if err != nil {
+				return &sourceError{source: s.source, err: err}
+			}
+
+			rows = append(rows, planRow{sym: sym, label: targetVendor, path: s.vendorDir})
+		}
+
 		for _, t := range s.targets {
 			row := planRow{label: t.label, path: t.path}
-			if t.label == targetAgentsMD {
+			switch {
+			case t.label == targetAgentsMD:
 				row.sym, err = agentsBlockSymbol(s.source, existingBlocks, plannedBlocks)
-			} else {
+			case s.kind == kindMCP:
+				row.sym, err = a.planMCPTarget(s, t, lockedInstalledHash(le, locked, t.label))
+			default:
 				row.sym, err = a.planTarget(s, t, lockedInstalledHash(le, locked, t.label))
 			}
 
@@ -118,6 +130,21 @@ func (a *app) printPlan(staged []*stagedEntry, prev *lockFile, existing []byte, 
 
 		counts[planRemove]++
 		fmt.Fprintf(a.out, "  %s %-50s %s\n", st.paint(planColor(planRemove), planRemove), agentsMDFile+" ("+b.source+")", st.paint(ansiDim, "no longer managed by opendepot.hcl"))
+	}
+
+	for _, e := range prev.MCPServers {
+		if sources[e.Source] {
+			continue
+		}
+
+		for _, in := range e.Installed {
+			if in.Target == targetVendor {
+				continue
+			}
+
+			counts[planRemove]++
+			fmt.Fprintf(a.out, "  %s %-50s %s\n", st.paint(planColor(planRemove), planRemove), in.Path+" ("+e.Source+")", st.paint(ansiDim, "no longer managed by opendepot.hcl"))
+		}
 	}
 
 	fmt.Fprintln(a.out)

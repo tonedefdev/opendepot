@@ -236,3 +236,89 @@ func TestLoadOptionalProjectMissingFile(t *testing.T) {
 		t.Fatalf("explicit without project file: got %q, %v", got, err)
 	}
 }
+
+func TestLoadConfigMCPServerBlock(t *testing.T) {
+	proj := mustLoadProject(t, `opendepot {
+  registry = "registry.example.com"
+}
+
+mcp_server "acme/tool" {
+  version = ">= 1.0.0"
+  targets = ["copilot", "claude", "codex", "tools/custom.json"]
+}
+`)
+
+	if len(proj.mcpServers) != 1 {
+		t.Fatalf("mcpServers = %d, want 1", len(proj.mcpServers))
+	}
+
+	e := proj.mcpServers[0]
+	if e.kind != kindMCP || e.source != "registry.example.com/acme/tool" || e.name != "tool" {
+		t.Fatalf("entry = %+v", e)
+	}
+
+	if e.managed != "opendepot-acme-tool" || e.constraint != ">= 1.0.0" {
+		t.Fatalf("managed = %q, constraint = %q", e.managed, e.constraint)
+	}
+
+	var labels []string
+	for _, target := range e.mcpTargets {
+		labels = append(labels, target.label+"="+target.path)
+	}
+
+	want := "copilot=.vscode/mcp.json,claude=.mcp.json,codex=.codex/config.toml,path=tools/custom.json"
+	if got := strings.Join(labels, ","); got != want {
+		t.Fatalf("targets = %s, want %s", got, want)
+	}
+
+	targets, err := proj.installTargets(e)
+	if err != nil || len(targets) != len(e.mcpTargets) {
+		t.Fatalf("installTargets = %v, %v", targets, err)
+	}
+}
+
+func TestLoadConfigMCPServerInvalid(t *testing.T) {
+	const prefix = "opendepot {\n  registry = \"registry.example.com\"\n}\n\n"
+	cases := map[string]string{
+		"label without slash":    `mcp_server "tool" { version = ">= 1.0.0"  targets = ["copilot"] }`,
+		"bad version":            `mcp_server "acme/tool" { version = "nope"  targets = ["copilot"] }`,
+		"empty targets":          `mcp_server "acme/tool" { version = ">= 1.0.0"  targets = [] }`,
+		"unknown target":         `mcp_server "acme/tool" { version = ">= 1.0.0"  targets = ["gemini"] }`,
+		"traversal target":       `mcp_server "acme/tool" { version = ">= 1.0.0"  targets = ["../x.json"] }`,
+		"custom not json/toml":   `mcp_server "acme/tool" { version = ">= 1.0.0"  targets = ["tools/x.yaml"] }`,
+		"custom is named file":   `mcp_server "acme/tool" { version = ">= 1.0.0"  targets = [".vscode/mcp.json"] }`,
+		"custom is lock file":    `mcp_server "acme/tool" { version = ">= 1.0.0"  targets = ["opendepot.lock.hcl"] }`,
+		"duplicate target":       `mcp_server "acme/tool" { version = ">= 1.0.0"  targets = ["copilot", "copilot"] }`,
+		"two custom paths":       `mcp_server "acme/tool" { version = ">= 1.0.0"  targets = ["a.json", "b.json"] }`,
+		"duplicate managed name": `mcp_server "acme/tool" { version = ">= 1.0.0"  targets = ["copilot"] }` + "\n" + `mcp_server "acme/tool" { version = ">= 1.0.0"  targets = ["claude"] }`,
+	}
+
+	for name, block := range cases {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), configFileName)
+			if err := os.WriteFile(path, []byte(prefix+block+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			if _, err := loadConfig(path); err == nil {
+				t.Fatalf("loadConfig accepted %s", name)
+			}
+		})
+	}
+}
+
+func TestLoadConfigMCPServerNeedsRegistry(t *testing.T) {
+	path := filepath.Join(t.TempDir(), configFileName)
+	body := `mcp_server "acme/tool" {
+  version = ">= 1.0.0"
+  targets = ["copilot"]
+}
+`
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := loadConfig(path); err == nil {
+		t.Fatal("loadConfig accepted mcp_server without a registry host")
+	}
+}
