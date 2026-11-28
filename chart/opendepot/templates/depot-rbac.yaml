@@ -79,6 +79,30 @@ rules:
   - patch
   - update
   - watch
+- apiGroups:
+  - opendepot.defdev.io
+  resources:
+  - schematics
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - opendepot.defdev.io
+  resources:
+  - schematics/status
+  verbs:
+  - get
+  - patch
+  - update
+- apiGroups:
+  - opendepot.defdev.io
+  resources:
+  - versions
+  verbs:
+  - get
+  - list
+  - watch
 {{- if .Values.rbac.scopeToNamespace }}
 - apiGroups:
   - ""
