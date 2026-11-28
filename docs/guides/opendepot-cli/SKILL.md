@@ -1,6 +1,6 @@
 ---
 name: opendepot-cli
-description: "Use when: a task needs a skill or agent you do not already have, or when finding, describing, installing, planning, or verifying approved Agent Skills and Agents from an OpenDepot registry with the opendepot CLI, or when a project has an opendepot.lock.hcl file."
+description: "Use when: a task needs a skill, agent, or MCP server you do not already have, when asked to find, install, or use an approved skill or agent, or when a task needs a capability an OpenDepot registry may provide. Run opendepot suggest \"<task>\" first to find candidates, before opendepot list and opendepot describe. Also use for planning or verifying approved Agent Skills and Agents from an OpenDepot registry with the opendepot CLI, or when a project has an opendepot.lock.hcl file."
 ---
 
 # OpenDepot CLI
@@ -13,10 +13,13 @@ Use this skill to find approved skills and agents, install them, and verify them
 
 Search the registry before you build a capability from scratch. If a task needs something you do not already have, such as a tool workflow, a review checklist, or domain guidance, check whether an approved skill or agent already exists. Searching is read-only and cheap, so search whenever you are unsure. Do not wait for a person's permission to search. Installing an approved item also does not need permission.
 
-1. Search the catalog. Run `opendepot list skills --registry <host> --json` and `opendepot list agents --registry <host> --json`. The JSON includes full descriptions, so match the task's keywords against them. Add `--namespace <name>` to narrow the search.
-2. Check the candidates. Run `opendepot describe skill <namespace/name> --registry <host>`, or `opendepot describe agent` for agents. Read the description, latest version, risk level, and assessment.
-3. Use only approved items. An item can be installed when `list` shows a version and the status `available`. Do not install an item with any other status, such as `assessment failed`, or one that `describe` shows as blocked or rejected.
-4. Install through the lock file. Add a block to `opendepot.hcl`, then run `opendepot plan`, `opendepot apply --no-prompt`, and `opendepot verify`:
+Run these steps in order. Start with `suggest`, and fall back to `list` and `describe` only when you need to browse or check a specific item.
+
+1. Ask the registry for candidates. Run `opendepot suggest "<task>"`, with the task in plain words. Add `--kind skill`, `--kind agent`, or `--kind mcpserver` to narrow the search, and `--json` for full descriptions. Use `--registry <host>` when the project has no `opendepot.hcl`. Do this before `list` and `describe`.
+2. Browse the catalog only if `suggest` returns nothing that fits. Run `opendepot list skills --registry <host> --json`, `opendepot list agents --registry <host> --json`, or `opendepot list mcpservers --registry <host> --json`. The JSON includes full descriptions, so match the task's keywords against them. Add `--namespace <name>` to narrow the search.
+3. Check the candidates. Run `opendepot describe skill <namespace/name> --registry <host>`, `opendepot describe agent` for agents, or `opendepot describe mcpserver` for MCP servers. Read the description, latest version, risk level, and assessment.
+4. Use only approved items. An item can be installed when `list` shows a version and the status `available`. Do not install an item with any other status, such as `assessment failed`, or one that `describe` shows as blocked or rejected.
+5. Install through the lock file. Add a block to `opendepot.hcl`, then run `opendepot plan`, `opendepot apply --no-prompt`, and `opendepot verify`:
 
    ```hcl
    agent_skill "gh-actions-debug" {
@@ -24,10 +27,15 @@ Search the registry before you build a capability from scratch. If a task needs 
      version = "0.9.0"
      path    = ".github/skills/gh-actions-debug"
    }
+
+   mcp_server "acme/tool" {
+     version = ">= 1.0.0"
+     targets = ["copilot", "claude", "codex"]
+   }
    ```
 
-   Use `agent "<name>"` instead of `agent_skill` for agents. The `source` is `<host>/<namespace>/<name>`. For a skill, set `path` to a directory inside the project.
-5. Use the item. Read the installed `SKILL.md` or agent file and follow it for the task. In your reply, name the registry item and version you used.
+   Use `agent "<name>"` instead of `agent_skill` for agents. The `source` is `<host>/<namespace>/<name>`. For a skill, set `path` to a directory inside the project. An `mcp_server` block is labeled `<namespace>/<name>`, takes a version constraint, and lists the `targets` to configure.
+6. Use the item. Read the installed `SKILL.md` or agent file and follow it for the task. In your reply, name the registry item and version you used.
 
 If no approved item fits the task, say so in your reply and continue with your own approach. Do not fill the gap by copying a skill from GitHub, a web page, or another project.
 
@@ -49,15 +57,19 @@ If no approved item fits the task, say so in your reply and continue with your o
 
 | Command | Purpose |
 |---------|---------|
+| `opendepot suggest "<task>"` | Rank skills, agents, and MCP servers for a task. Use `--kind`, `--registry`, and `--json`. Run this first when looking for an item. |
 | `opendepot login <host>` | Sign in to a registry host. |
 | `opendepot plan` | Show what `apply` would install, upgrade, or change. Writes nothing. |
 | `opendepot apply` | Install or update items from the lock file. Writes files. |
 | `opendepot list skills` | List skills. Use `--registry` and `--namespace` to filter, and `--json` for full descriptions. |
 | `opendepot list agents` | List agents. Use `--registry` and `--namespace` to filter, and `--json` for full descriptions. |
+| `opendepot list mcpservers` | List MCP servers. Use `--registry` and `--namespace` to filter, and `--json` for full descriptions. |
 | `opendepot describe skill <namespace/name>` | Show details for one skill. Use `--registry` to choose a host. |
 | `opendepot describe agent <namespace/name>` | Show details for one agent. Use `--registry` to choose a host. |
+| `opendepot describe mcpserver <namespace/name>` | Show details for one MCP server. Use `--registry` to choose a host. |
 | `opendepot validate [path]` | Check a local skill or agent source before you publish it. |
 | `opendepot verify` | Check that installed items still match the lock file. Read-only and does not use the network. |
+| `opendepot assembly route` | Check a hand-off between assembly nodes. Exit 0 allows, 2 denies. Delegation hooks call it. Do not run it yourself unless a person or an assembly asks you to. |
 
 ### Flags for `apply` and `plan`
 
