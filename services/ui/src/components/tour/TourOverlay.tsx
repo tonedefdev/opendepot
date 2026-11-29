@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Backdrop from "@mui/material/Backdrop";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import Chip from "@mui/material/Chip";
 import Paper from "@mui/material/Paper";
 import Popper from "@mui/material/Popper";
 import Stack from "@mui/material/Stack";
@@ -13,6 +14,8 @@ import { useTheme } from "@mui/material/styles";
 
 import { useTour } from "./TourContext";
 import {
+  SAMPLE_JEV_ADVICE,
+  SAMPLE_JEV_ADVICE_STEP_ID,
   TOUR_BROWSE_SCHEMATICS_HREF,
   TOUR_BROWSE_SCHEMATICS_LABEL,
   TOUR_REPLACE_PLACEHOLDERS_LABEL,
@@ -30,11 +33,14 @@ export function TourOverlay() {
   const theme = useTheme();
   const { currentStep, steps, progress, next, prev, pause, completeActiveTrack } = useTour();
   const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null);
+  const [cardNode, setCardNode] = useState<HTMLDivElement | null>(null);
 
   const stepId = currentStep?.id ?? null;
   const anchor = currentStep?.anchor ?? null;
   const stepIndex = progress.stepIndex;
   const isLast = steps.length > 0 && stepIndex === steps.length - 1;
+  const showSampleAdvice = stepId === SAMPLE_JEV_ADVICE_STEP_ID;
+  const sampleModeSummary = SAMPLE_JEV_ADVICE.modes.map((advice) => `${advice.mode} ${advice.percent}%`).join(" · ");
 
   // Anchors mount after a track switches the canvas kind, so retry briefly before falling back.
   useEffect(() => {
@@ -73,14 +79,21 @@ export function TourOverlay() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [currentStep, isLast, next, prev, pause]);
 
+  // Move focus into the card whenever the step changes (start, Next, Back, Resume) so keyboard and screen reader users land on the new step.
+  useEffect(() => {
+    cardNode?.focus();
+  }, [cardNode, stepId]);
+
   if (!currentStep) {
     return null;
   }
 
   const card = (
     <Paper
+      ref={setCardNode}
       role="dialog"
-      aria-modal="true"
+      aria-modal="false"
+      tabIndex={-1}
       aria-labelledby={TOUR_TITLE_ID}
       aria-describedby={TOUR_BODY_ID}
       elevation={8}
@@ -96,6 +109,22 @@ export function TourOverlay() {
         <Typography id={TOUR_BODY_ID} variant="body2" color="text.secondary">
           {currentStep.body}
         </Typography>
+        {showSampleAdvice && (
+          <Box data-testid="tour-sample-jev-advice" sx={{ p: 1.5, border: 1, borderColor: "divider", borderRadius: 1 }}>
+            <Stack spacing={1}>
+              <Stack direction="row" spacing={1} alignItems="center">
+                <Chip label={SAMPLE_JEV_ADVICE.badge} size="small" variant="outlined" />
+                <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                  Jev advice
+                </Typography>
+              </Stack>
+              <Typography variant="body2">{sampleModeSummary}</Typography>
+              <Typography variant="caption" color="text.secondary">
+                {SAMPLE_JEV_ADVICE.note}
+              </Typography>
+            </Stack>
+          </Box>
+        )}
         {isLast && (
           <Stack spacing={1}>
             <Button
@@ -136,7 +165,7 @@ export function TourOverlay() {
 
   return (
     <>
-      <Backdrop open invisible sx={{ zIndex: theme.zIndex.modal }} aria-hidden="true" />
+      <Backdrop open invisible sx={{ zIndex: theme.zIndex.modal, pointerEvents: "none" }} aria-hidden="true" />
       {anchorEl ? (
         <Popper
           open

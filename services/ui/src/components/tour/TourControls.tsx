@@ -35,7 +35,6 @@ export function TourControls() {
   return (
     <>
       <Button
-        aria-label="Tour"
         aria-haspopup="menu"
         aria-expanded={menuAnchor ? "true" : "false"}
         variant="outlined"

@@ -65,7 +65,7 @@ function renderTour(anchors: string[] = [...TOFU_ANCHORS, ...AGENT_ANCHORS]) {
 }
 
 async function chooseTrack(label: "Tofu basics" | "Agent basics") {
-  fireEvent.click(screen.getByRole("button", { name: "Tour" }));
+  fireEvent.click(screen.getByRole("button", { name: "Take the tour" }));
   fireEvent.click(await screen.findByRole("menuitem", { name: label }));
   return screen.findByRole("dialog");
 }
@@ -191,7 +191,7 @@ describe("TourOverlay", () => {
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
       expect(savedProgress()).toMatchObject({ activeTrack: "tofu", stepIndex: 1, paused: true });
 
-      fireEvent.click(screen.getByRole("button", { name: "Tour" }));
+      fireEvent.click(screen.getByRole("button", { name: "Take the tour" }));
       fireEvent.click(await screen.findByRole("menuitem", { name: "Resume Tofu basics tour" }));
       expect(await stepHeading(TOFU_TUTORIAL_STEPS[1].title)).toBeTruthy();
     });
@@ -217,13 +217,13 @@ describe("TourOverlay", () => {
   });
 
   describe("accessibility", () => {
-    it("labels the card as a modal dialog tied to its heading and body", async () => {
+    it("labels the card as a non-modal dialog tied to its heading and body", async () => {
       renderTour();
       const dialog = await chooseTrack("Tofu basics");
       const step = TOFU_TUTORIAL_STEPS[0];
 
       expect(dialog.getAttribute("role")).toBe("dialog");
-      expect(dialog.getAttribute("aria-modal")).toBe("true");
+      expect(dialog.getAttribute("aria-modal")).toBe("false");
 
       const labelledBy = dialog.getAttribute("aria-labelledby");
       const describedBy = dialog.getAttribute("aria-describedby");
@@ -232,6 +232,37 @@ describe("TourOverlay", () => {
       expect(document.getElementById(labelledBy ?? "")?.textContent).toBe(step.title);
       expect(document.getElementById(describedBy ?? "")?.textContent).toBe(step.body);
       expect(within(dialog).getByRole("heading", { level: 2, name: step.title })).toBeTruthy();
+    });
+
+    it("moves focus into the card after starting a track", async () => {
+      renderTour();
+      await chooseTrack("Tofu basics");
+      await stepHeading(TOFU_TUTORIAL_STEPS[0].title);
+
+      const card = screen.getByRole("dialog");
+      expect(card.getAttribute("tabindex")).toBe("-1");
+      expect(card.contains(document.activeElement)).toBe(true);
+    });
+
+    it("moves focus into the card after clicking Next", async () => {
+      renderTour();
+      await chooseTrack("Tofu basics");
+      await stepHeading(TOFU_TUTORIAL_STEPS[0].title);
+
+      fireEvent.click(screen.getByRole("button", { name: "Next" }));
+
+      expect(await stepHeading(TOFU_TUTORIAL_STEPS[1].title)).toBeTruthy();
+      expect(screen.getByRole("dialog").contains(document.activeElement)).toBe(true);
+    });
+
+    it("keeps the anchored step backdrop from blocking pointer events", async () => {
+      renderTour();
+      await chooseTrack("Tofu basics");
+      await stepHeading(TOFU_TUTORIAL_STEPS[0].title);
+
+      const backdrop = document.querySelector<HTMLElement>(".MuiBackdrop-root");
+      expect(backdrop).not.toBeNull();
+      expect(window.getComputedStyle(backdrop as HTMLElement).pointerEvents).toBe("none");
     });
   });
 
@@ -261,6 +292,28 @@ describe("TourOverlay", () => {
       expect(screen.getByText(/labeled as sample output/)).toBeTruthy();
     });
 
+    it("renders a Sample-badged Jev advice card with mode probabilities on the Ask Jev step", async () => {
+      renderTour();
+      await chooseTrack("Agent basics");
+      for (let index = 0; index < 4; index += 1) {
+        fireEvent.keyDown(window, { key: "ArrowRight" });
+      }
+
+      expect(await stepHeading("Ask Jev for advice")).toBeTruthy();
+      const advice = screen.getByTestId("tour-sample-jev-advice");
+      expect(within(advice).getByText("Sample")).toBeTruthy();
+      expect(within(advice).getByText("subagent 78% · parallel 16% · handoff 6%")).toBeTruthy();
+      expect(within(advice).getByText(/Live Jev runs when enabled/)).toBeTruthy();
+    });
+
+    it("omits the sample Jev advice card on other Agent steps", async () => {
+      renderTour();
+      await chooseTrack("Agent basics");
+
+      expect(await stepHeading(AGENT_TUTORIAL_STEPS[0].title)).toBeTruthy();
+      expect(screen.queryByTestId("tour-sample-jev-advice")).toBeNull();
+    });
+
     it("loads the agent tutorial draft and asks the canvas to reload", async () => {
       const dispatchSpy = vi.spyOn(window, "dispatchEvent");
       renderTour();
@@ -284,7 +337,7 @@ describe("TourOverlay", () => {
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
       expect(JSON.parse(localStorage.getItem(AGENT_STORAGE_KEY) ?? "null")).toEqual(userDraft);
 
-      fireEvent.click(screen.getByRole("button", { name: "Tour" }));
+      fireEvent.click(screen.getByRole("button", { name: "Take the tour" }));
       fireEvent.click(await screen.findByRole("menuitem", { name: "Resume Agent basics tour" }));
 
       expect(await stepHeading(AGENT_TUTORIAL_STEPS[1].title)).toBeTruthy();
@@ -299,7 +352,7 @@ describe("TourOverlay", () => {
       localStorage.setItem(AGENT_STORAGE_KEY, JSON.stringify({ target: "claude", tutorial: false, nodes: [], links: [] }));
       const dispatchSpy = vi.spyOn(window, "dispatchEvent");
 
-      fireEvent.click(screen.getByRole("button", { name: "Tour" }));
+      fireEvent.click(screen.getByRole("button", { name: "Take the tour" }));
       fireEvent.click(await screen.findByRole("menuitem", { name: "Restart tour from the beginning" }));
 
       expect(await stepHeading(AGENT_TUTORIAL_STEPS[0].title)).toBeTruthy();

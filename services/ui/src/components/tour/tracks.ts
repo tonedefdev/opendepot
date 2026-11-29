@@ -3,7 +3,7 @@ import { getSchematic, SCHEMATICS_BROWSER_BASE, type Schematic } from "@/lib/sch
 import type { RawNodeData } from "../assembly/AssemblyCanvas";
 import { parseAgentDocument } from "../assembly/agent/storage";
 import type { AgentDocument, AgentNode } from "../assembly/agent/types";
-import type { TourStep, TourTrackId } from "./types";
+import type { SampleJevAdvice, TourStep, TourTrackId } from "./types";
 
 export const TOFU_TUTORIAL_NAME = "tutorial-tofu-basics";
 export const AGENT_TUTORIAL_NAME = "tutorial-agent-basics";
@@ -11,6 +11,19 @@ export const AGENT_TUTORIAL_NAME = "tutorial-agent-basics";
 const TUTORIAL_NAMESPACE = "platform";
 
 export const TOUR_BROWSE_SCHEMATICS_HREF = "/assembly/schematics";
+
+/** Step that renders the labeled sample Jev advice card. */
+export const SAMPLE_JEV_ADVICE_STEP_ID = "agent-ask-jev";
+
+export const SAMPLE_JEV_ADVICE: SampleJevAdvice = {
+  badge: "Sample",
+  modes: [
+    { mode: "subagent", percent: 78 },
+    { mode: "parallel", percent: 16 },
+    { mode: "handoff", percent: 6 },
+  ],
+  note: "Live Jev runs when enabled. These percentages are fixed sample values for this tour.",
+};
 
 /**
  * Embedded Tofu tutorial canvas. Mirrors `tutorial-tofu-basics` so the tour works

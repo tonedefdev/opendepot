@@ -36,7 +36,7 @@ function savedProgress() {
 }
 
 function openMenu() {
-  fireEvent.click(screen.getByRole("button", { name: "Tour" }));
+  fireEvent.click(screen.getByRole("button", { name: "Take the tour" }));
 }
 
 describe("TourControls", () => {
@@ -55,7 +55,7 @@ describe("TourControls", () => {
   describe("take the tour menu", () => {
     it("renders the trigger as a menu button labelled Take the tour", () => {
       renderControls();
-      const trigger = screen.getByRole("button", { name: "Tour" });
+      const trigger = screen.getByRole("button", { name: "Take the tour" });
 
       expect(trigger.textContent).toContain("Take the tour");
       expect(trigger.getAttribute("aria-haspopup")).toBe("menu");
@@ -66,7 +66,7 @@ describe("TourControls", () => {
       renderControls();
       openMenu();
 
-      expect(screen.getByRole("button", { name: "Tour", hidden: true }).getAttribute("aria-expanded")).toBe("true");
+      expect(screen.getByRole("button", { name: "Take the tour", hidden: true }).getAttribute("aria-expanded")).toBe("true");
       expect(await screen.findByRole("menuitem", { name: "Tofu basics" })).toBeTruthy();
       expect(screen.getByRole("menuitem", { name: "Agent basics" })).toBeTruthy();
       expect(screen.queryByRole("menuitem", { name: /Resume/ })).toBeNull();

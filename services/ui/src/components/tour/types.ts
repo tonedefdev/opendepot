@@ -11,6 +11,15 @@ export interface TourStep {
   anchor: string;
 }
 
+/** Fixed sample Jev advice shown on a tour step. It is never live model output. */
+export interface SampleJevAdvice {
+  /** Badge text that labels the card as sample output. */
+  badge: string;
+  /** Mode probabilities, in percent, for the delegate link under discussion. */
+  modes: { mode: string; percent: number }[];
+  note: string;
+}
+
 export interface TourProgress {
   /** Track currently being walked through, or null when no tour is in progress. */
   activeTrack: TourTrackId | null;
