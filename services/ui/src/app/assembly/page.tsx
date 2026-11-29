@@ -10,6 +10,11 @@ import PrecisionManufacturingIcon from "@mui/icons-material/PrecisionManufacturi
 import PageHeader from "@/components/PageHeader";
 import MobileMapButton from "@/components/MobileMapButton";
 import AssemblyKindToggle from "@/components/assembly/agent/AssemblyKindToggle";
+import {
+  getSchematicPermissions,
+  READ_ONLY_PERMISSIONS,
+  UPSTREAM_SCHEMATICS_BASE,
+} from "@/lib/schematicsApi";
 
 export default async function AssemblyPage() {
   const token = await getServerSessionToken();
@@ -20,6 +25,10 @@ export default async function AssemblyPage() {
   let skills: Awaited<ReturnType<typeof listResources>>["items"] = [];
   let mcpServers: Awaited<ReturnType<typeof listResources>>["items"] = [];
   let fetchError: string | null = null;
+  const schematicPermissions = await getSchematicPermissions({
+    token,
+    base: UPSTREAM_SCHEMATICS_BASE,
+  }).catch(() => READ_ONLY_PERMISSIONS);
 
   try {
     const [moduleResult, providerResult, agentResult, skillResult, mcpResult] = await Promise.all([
@@ -61,7 +70,14 @@ export default async function AssemblyPage() {
         </Alert>
       )}
       <Box sx={{ flex: 1, minHeight: 0 }}>
-        <AssemblyCanvas modules={modules} providers={providers} agents={agents} skills={skills} mcpServers={mcpServers} />
+        <AssemblyCanvas
+          modules={modules}
+          providers={providers}
+          agents={agents}
+          skills={skills}
+          mcpServers={mcpServers}
+          schematicPermissions={schematicPermissions}
+        />
       </Box>
     </Box>
   );

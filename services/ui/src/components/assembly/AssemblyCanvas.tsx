@@ -38,6 +38,9 @@ import { TOGGLE_NODE_MAP_EVENT } from "@/components/MobileMapButton";
 import { isValidInstanceName, literalValidationError, renderTypeCompact, typesRoughlyCompatible } from "@/lib/ctyType";
 import ModuleNode, { type ModuleNodeData } from "./ModuleNode";
 import AgentCanvas from "./agent/AgentCanvas";
+import { loadAgentDocument } from "./agent/storage";
+import { SaveSchematicButton } from "@/components/schematics/SaveSchematicButton";
+import { READ_ONLY_PERMISSIONS, type SchematicPermissions } from "@/lib/schematicsApi";
 import { ASSEMBLY_KIND_EVENT, type AssemblyCanvasKind, isAssemblyCanvasKind, loadAssemblyKind } from "./agent/storage";
 import VariableNode, { type VariableNodeData } from "./VariableNode";
 import ProviderNode, { type ProviderNodeData } from "./ProviderNode";
@@ -76,6 +79,8 @@ interface Props {
   agents?: BrowseResource[];
   skills?: BrowseResource[];
   mcpServers?: BrowseResource[];
+  /** Server-resolved Schematic permissions. Defaults to read-only, which hides Save as Schematic. */
+  schematicPermissions?: SchematicPermissions;
 }
 
 export function assemblyResourceMatchesQuery(
@@ -398,7 +403,7 @@ function uniqueInstanceName(base: string, existing: Set<string>): string {
   return `${base}_${i}`;
 }
 
-function AssemblyCanvasInner({ modules, providers }: Props) {
+function AssemblyCanvasInner({ modules, providers, schematicPermissions }: Props) {
   const [resourceMenuOpen, setResourceMenuOpen] = useState(false);
   const [desktopMenuOpen, setDesktopMenuOpen] = useState(true);
   const [mobileMapOpen, setMobileMapOpen] = useState(false);
@@ -1466,6 +1471,13 @@ function AssemblyCanvasInner({ modules, providers }: Props) {
             {exporting ? "Validating…" : "Export"}
           </Button>
         </Box>
+        <Box sx={{ px: 1.5, pb: 1.5 }}>
+          <SaveSchematicButton
+            assemblyKind="Tofu"
+            permissions={schematicPermissions ?? READ_ONLY_PERMISSIONS}
+            getDocument={() => serializeAssemblyDocument(nodes)}
+          />
+        </Box>
       </Box>
 
       <Box ref={wrapperRef} sx={{ flex: 1, minWidth: 0, position: "relative" }} onDrop={onDrop} onDragOver={onDragOver}>
@@ -1633,7 +1645,21 @@ export default function AssemblyCanvas(props: Props) {
   }, []);
 
   if (kind === "agent") {
-    return <AgentCanvas agents={props.agents ?? []} skills={props.skills ?? []} mcpServers={props.mcpServers ?? []} />;
+    return (
+      <Box sx={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0 }}>
+        <Box sx={{ display: "flex", justifyContent: "flex-end", px: 1.5, py: 0.5 }}>
+          <SaveSchematicButton
+            assemblyKind="Agent"
+            permissions={props.schematicPermissions ?? READ_ONLY_PERMISSIONS}
+            getDocument={loadAgentDocument}
+            getTutorial={() => Boolean(loadAgentDocument().tutorial)}
+          />
+        </Box>
+        <Box sx={{ flex: 1, minHeight: 0 }}>
+          <AgentCanvas agents={props.agents ?? []} skills={props.skills ?? []} mcpServers={props.mcpServers ?? []} />
+        </Box>
+      </Box>
+    );
   }
 
   return (
