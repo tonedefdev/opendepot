@@ -105,7 +105,7 @@ export function assemblyResourceMatchesQuery(
  * `node.type` string) so narrowing `nds.map((n) => n.data.kind === ...)`
  * works with real TypeScript type inference.
  */
-type RawModuleData = Omit<
+export type RawModuleData = Omit<
   ModuleNodeData,
   | "onRemove"
   | "onRenameInstance"
@@ -120,7 +120,7 @@ type RawModuleData = Omit<
   | "onProviderBindingChange"
 > & { kind: "module" };
 
-type RawVariableData = Omit<
+export type RawVariableData = Omit<
   VariableNodeData,
   | "onRename"
   | "onTypeChange"
@@ -133,7 +133,7 @@ type RawVariableData = Omit<
   | "validationError"
 > & { kind: "variable" };
 
-type RawProviderData = Omit<
+export type RawProviderData = Omit<
   ProviderNodeData,
   | "onRemove"
   | "onAliasChange"
@@ -143,7 +143,7 @@ type RawProviderData = Omit<
   | "aliasError"
 > & { kind: "provider" };
 
-type RawNodeData = RawModuleData | RawVariableData | RawProviderData;
+export type RawNodeData = RawModuleData | RawVariableData | RawProviderData;
 
 let nodeSeq = 0;
 
@@ -191,7 +191,9 @@ function referencedValueType(type: CtyType, field: FieldValue, sourceMultiplicit
 
 /** Assembly canvas state is persisted here so a design survives a reload —
  * there's no backend save yet, just a single local snapshot per browser. */
-const STORAGE_KEY = "opendepot:assembly:v3";
+export const STORAGE_KEY = "opendepot:assembly:v3";
+/** Dispatched by the guided tour after it writes a tutorial draft to storage. */
+export const TOUR_RELOAD_TOFU_EVENT = "opendepot:assembly:tour-reload-tofu";
 const PREVIOUS_STORAGE_KEY = "opendepot:assembly:v2";
 const LEGACY_STORAGE_KEY = "opendepot:assembly:v1";
 
@@ -436,6 +438,34 @@ function AssemblyCanvasInner({ modules, providers, schematicPermissions }: Props
     window.addEventListener(TOGGLE_NODE_MAP_EVENT, toggleNodeMap);
     return () => window.removeEventListener(TOGGLE_NODE_MAP_EVENT, toggleNodeMap);
   }, []);
+
+  // The guided tour writes a tutorial draft to localStorage and asks the canvas
+  // to re-hydrate from it. Cancel any pending debounced save first so it can't
+  // overwrite the freshly written draft with stale in-memory nodes.
+  useEffect(() => {
+    const reloadFromStorage = () => {
+      if (saveTimeoutRef.current) {
+        clearTimeout(saveTimeoutRef.current);
+        saveTimeoutRef.current = null;
+      }
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const loaded = migrateStoredAssemblyNodes(JSON.parse(raw) as Node<RawNodeData>[]);
+          setNodes(loaded);
+          const maxSeq = loaded.reduce((max, n) => {
+            const match = /-(\d+)$/.exec(n.id);
+            return match ? Math.max(max, Number(match[1])) : max;
+          }, 0);
+          nodeSeq = Math.max(nodeSeq, maxSeq);
+        }
+      } catch {
+        // Corrupt or unavailable storage — leave the canvas as it is.
+      }
+    };
+    window.addEventListener(TOUR_RELOAD_TOFU_EVENT, reloadFromStorage);
+    return () => window.removeEventListener(TOUR_RELOAD_TOFU_EVENT, reloadFromStorage);
+  }, [setNodes]);
 
   // Load any previously saved assembly once, on mount. Deferred to an effect
   // (rather than the useNodesState initializer) since localStorage isn't
@@ -1339,7 +1369,7 @@ function AssemblyCanvasInner({ modules, providers, schematicPermissions }: Props
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
-          <Box sx={{ overflowY: "auto", flex: 1, minHeight: 0 }}>
+          <Box sx={{ overflowY: "auto", flex: 1, minHeight: 0 }} data-tour="palette">
             <Typography variant="caption" fontWeight={600} color="text.secondary" sx={{ display: "block", mb: 0.75 }}>
               Modules
             </Typography>
@@ -1467,6 +1497,7 @@ function AssemblyCanvasInner({ modules, providers, schematicPermissions }: Props
             startIcon={<DownloadIcon />}
             onClick={() => void exportCanvas()}
             disabled={exporting}
+            data-tour="save-export"
           >
             {exporting ? "Validating…" : "Export"}
           </Button>

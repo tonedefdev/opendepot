@@ -10,6 +10,9 @@ import PrecisionManufacturingIcon from "@mui/icons-material/PrecisionManufacturi
 import PageHeader from "@/components/PageHeader";
 import MobileMapButton from "@/components/MobileMapButton";
 import AssemblyKindToggle from "@/components/assembly/agent/AssemblyKindToggle";
+import { TourProvider } from "@/components/tour/TourContext";
+import { TourControls } from "@/components/tour/TourControls";
+import { TourOverlay } from "@/components/tour/TourOverlay";
 import {
   getSchematicPermissions,
   READ_ONLY_PERMISSIONS,
@@ -52,33 +55,37 @@ export default async function AssemblyPage() {
   }
 
   return (
-    <Box sx={{ display: "flex", flexDirection: "column", height: "100vh" }}>
-      <PageHeader
-        icon={<PrecisionManufacturingIcon fontSize="small" />}
-        title="Assembly Line"
-        description="Compose modules visually by wiring outputs to inputs."
-        actions={
-          <>
-            <AssemblyKindToggle />
-            <MobileMapButton />
-          </>
-        }
-      />
-      {fetchError && (
-        <Alert severity="error" sx={{ m: 2 }}>
-          {fetchError}
-        </Alert>
-      )}
-      <Box sx={{ flex: 1, minHeight: 0 }}>
-        <AssemblyCanvas
-          modules={modules}
-          providers={providers}
-          agents={agents}
-          skills={skills}
-          mcpServers={mcpServers}
-          schematicPermissions={schematicPermissions}
+    <TourProvider>
+      <Box sx={{ display: "flex", flexDirection: "column", height: "100vh" }}>
+        <PageHeader
+          icon={<PrecisionManufacturingIcon fontSize="small" />}
+          title="Assembly Line"
+          description="Compose modules visually by wiring outputs to inputs."
+          actions={
+            <>
+              <TourControls />
+              <AssemblyKindToggle />
+              <MobileMapButton />
+            </>
+          }
         />
+        {fetchError && (
+          <Alert severity="error" sx={{ m: 2 }}>
+            {fetchError}
+          </Alert>
+        )}
+        <Box sx={{ flex: 1, minHeight: 0 }}>
+          <AssemblyCanvas
+            modules={modules}
+            providers={providers}
+            agents={agents}
+            skills={skills}
+            mcpServers={mcpServers}
+            schematicPermissions={schematicPermissions}
+          />
+        </Box>
+        <TourOverlay />
       </Box>
-    </Box>
+    </TourProvider>
   );
 }

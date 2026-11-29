@@ -86,7 +86,7 @@ export function JevPanel({ advisories, notice, error, links, onAccept, onOverrid
   }
 
   return (
-    <Stack spacing={1.5} data-testid="jev-advisories">
+    <Stack spacing={1.5} data-testid="jev-advisories" data-tour="jev-panel">
       {notice && (
         <Alert severity="info" data-testid="jev-notice">
           <PlainText value={notice} />
@@ -209,7 +209,7 @@ export function ExportAgentDialog({ open, doc, onClose }: ExportAgentDialogProps
   };
 
   return (
-    <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm" data-testid="agent-export-dialog">
+    <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm" data-testid="agent-export-dialog" data-tour="export-preview">
       <DialogTitle>Export agent assembly</DialogTitle>
       <DialogContent>
         <Stack spacing={2} sx={{ pt: 1 }}>

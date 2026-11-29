@@ -180,6 +180,12 @@ test.describe("Assembly Line mobile menu", () => {
     await showMenu.click();
     await expect(search).toBeVisible();
 
+    // The first-visit tour prompt is fixed to the bottom-left and can cover the palette on mobile.
+    const dismissPrompt = page.getByRole("button", { name: "Dismiss tour prompt" });
+    if (await dismissPrompt.isVisible()) {
+      await dismissPrompt.click();
+    }
+
     await page.getByRole("button", { name: "Add" }).click();
     await page.getByTestId(/rf__node-variable-/).first().dispatchEvent("click");
     await expect(search).toBeHidden();

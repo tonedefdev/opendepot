@@ -198,6 +198,7 @@ function ModuleNode({ data }: NodeProps<ModuleNodeData>) {
 
   return (
     <Box
+      data-tour="module-node"
       sx={{
         width: NODE_WIDTH,
         borderRadius: 2,
@@ -244,6 +245,7 @@ function ModuleNode({ data }: NodeProps<ModuleNodeData>) {
               color={countTypeError ? "error" : isRepeated ? "primary" : "default"}
               variant={isRepeated || countTypeError ? "filled" : "outlined"}
               onClick={(e) => setRepeatAnchor(e.currentTarget)}
+              data-tour={multiplicity.kind === "for_each" ? "for-each" : undefined}
               sx={{ height: 18, fontSize: "0.65rem", cursor: "pointer" }}
             />
           </Tooltip>
@@ -461,6 +463,7 @@ function ModuleNode({ data }: NodeProps<ModuleNodeData>) {
           <Box
             role="button"
             tabIndex={0}
+            data-tour="module-inputs"
             onClick={() => setInputsOpen(true)}
             onKeyDown={(e) => {
               if (e.key === "Enter" || e.key === " ") {
@@ -509,9 +512,10 @@ function ModuleNode({ data }: NodeProps<ModuleNodeData>) {
 
           {requiredProviders.length > 0 && (
             <Box
-              role="button"
-              tabIndex={0}
-              onClick={() => setProvidersOpen(true)}
+            role="button"
+            tabIndex={0}
+            data-tour="provider-binding"
+            onClick={() => setProvidersOpen(true)}
               onKeyDown={(event) => {
                 if (event.key === "Enter" || event.key === " ") {
                   event.preventDefault();
