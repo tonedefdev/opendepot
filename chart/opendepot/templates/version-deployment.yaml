@@ -96,6 +96,9 @@ spec:
         - name: version-tmp
           mountPath: /tmp
       {{- $tag := toString (default (default .Chart.AppVersion .Values.global.image.tag) .Values.version.image.tag) }}
+      {{- if .Values.version.image.mcpVariant }}
+      {{- $tag = printf "%s-mcp" $tag }}
+      {{- end }}
       containers:
       - name: token-refresh-helper
         image: "{{ .Values.version.image.repository }}:{{ $tag }}"
@@ -145,6 +148,11 @@ spec:
         - --branch-sourcing-enabled={{ .Values.branchSourcing.enabled }}
         {{- if .Values.oci.enabled }}
         - "--oci-allowed-registries={{ join "," .Values.oci.allowedRegistries }}"
+        {{- end }}
+        {{- if .Values.mcp.enabled }}
+        - "--mcp-allowed-npm-registries={{ join "," .Values.mcp.allowedRegistries.npm }}"
+        - "--mcp-allowed-pypi-indexes={{ join "," .Values.mcp.allowedRegistries.pypi }}"
+        - "--mcp-pypi-default-platforms={{ join "," .Values.mcp.pypi.defaultPlatforms }}"
         {{- end }}
         - --filesystem-mount-path={{ .Values.storage.filesystem.mountPath }}
         {{- if .Values.scanning.enabled }}

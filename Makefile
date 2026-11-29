@@ -30,7 +30,7 @@ version-controller_CONTEXT := .
 ui_CONTEXT := services/ui
 docs_CONTEXT := .
 
-.PHONY: build load deploy clean $(addprefix build-,$(SERVICES)) $(addprefix load-,$(SERVICES)) build-version-controller-scanning load-version-controller-scanning build-server-assembly load-server-assembly build-version-controller-assembly load-version-controller-assembly
+.PHONY: build load deploy clean $(addprefix build-,$(SERVICES)) $(addprefix load-,$(SERVICES)) build-version-controller-scanning load-version-controller-scanning build-server-assembly load-server-assembly build-version-controller-assembly load-version-controller-assembly build-version-controller-mcp load-version-controller-mcp
 
 ## Build all images for the target platform
 build: $(addprefix build-,$(SERVICES))
@@ -74,6 +74,18 @@ build-version-controller-assembly:
 ## Load the OpenTofu-enabled version-controller into the kind cluster
 load-version-controller-assembly:
 	kind load docker-image $(REGISTRY)/version-controller:$(TAG)-assembly --name $(KIND_CLUSTER)
+
+## Build the version-controller image with MCP runtimes bundled (npm and Python), tagged $(TAG)-mcp
+build-version-controller-mcp:
+	docker build --platform $(PLATFORM) \
+		-t $(REGISTRY)/version-controller:$(TAG)-mcp \
+		--build-arg INCLUDE_MCP_RUNTIMES=true \
+		-f services/version/Dockerfile \
+		.
+
+## Load the MCP-enabled version-controller into the kind cluster
+load-version-controller-mcp:
+	kind load docker-image $(REGISTRY)/version-controller:$(TAG)-mcp --name $(KIND_CLUSTER)
 
 ## Build the test-only AWS emulator image for e2e, tagged $(TAG)
 build-aws-emulator:

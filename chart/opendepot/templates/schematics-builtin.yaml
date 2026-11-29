@@ -1,0 +1,27 @@
+{{- $builtinEnabled := .Values.schematics.builtin.enabled }}
+{{- if eq (toString $builtinEnabled) "" }}
+{{- $builtinEnabled = .Values.assembly.enabled }}
+{{- end }}
+{{- if $builtinEnabled }}
+{{- range $path, $_ := .Files.Glob "files/schematics/*.json" }}
+{{- $doc := fromJson ($.Files.Get $path) }}
+---
+apiVersion: opendepot.defdev.io/v1alpha1
+kind: Schematic
+metadata:
+  name: {{ base $path | trimSuffix ".json" }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    opendepot.defdev.io/builtin: "true"
+spec:
+  assemblyKind: {{ $doc.assemblyKind | toJson }}
+  schemaVersion: {{ $doc.schemaVersion | toJson }}
+  displayName: {{ $doc.displayName | toJson }}
+  description: {{ $doc.description | toJson }}
+  tags: {{ $doc.tags | toJson }}
+  tutorial: {{ $doc.tutorial | default false }}
+  document: {{ $doc.document | toJson }}
+  origin:
+    source: Builtin
+{{- end }}
+{{- end }}

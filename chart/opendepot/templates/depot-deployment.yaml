@@ -35,6 +35,11 @@ spec:
         {{- if .Values.oci.enabled }}
         - "--oci-allowed-registries={{ join "," .Values.oci.allowedRegistries }}"
         {{- end }}
+        {{- if .Values.mcp.enabled }}
+        - "--mcp-allowed-npm-registries={{ join "," .Values.mcp.allowedRegistries.npm }}"
+        - "--mcp-allowed-pypi-indexes={{ join "," .Values.mcp.allowedRegistries.pypi }}"
+        - "--mcp-pypi-default-platforms={{ join "," .Values.mcp.pypi.defaultPlatforms }}"
+        {{- end }}
         {{- if .Values.depot.zapLogLevel }}
         - --zap-log-level={{ .Values.depot.zapLogLevel }}
         {{- end }}

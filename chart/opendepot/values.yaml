@@ -24,6 +24,8 @@ version:
   image:
     repository: ghcr.io/tonedefdev/opendepot/version-controller
     tag: ""
+    # mcpVariant selects the -mcp image tag, which is built with INCLUDE_MCP_RUNTIMES. Set it to true when mcp.enabled is true.
+    mcpVariant: false
   resources:
     requests:
       cpu: 100m
@@ -61,6 +63,12 @@ oci:
   # allowedRegistries is the upstream registry allow-list passed to depot, oci, version, and server
   # as --oci-allowed-registries. It is only passed when oci.enabled is true. An empty list denies all mirrors.
   allowedRegistries: []
+  # helmRepository serves index.yaml. Only takes effect when oci.enabled is true.
+  helmRepository:
+    enabled: true
+  # verify.defaultRequired is the cluster-wide default for cosign required verification.
+  verify:
+    defaultRequired: false
   image:
     repository: ghcr.io/tonedefdev/opendepot/oci-controller
     tag: ""  # Overrides global.image.tag when set
@@ -216,6 +224,17 @@ server:
   # Name of the Secret containing the shared HMAC key used to authorize module
   # archive downloads. When blank, the chart creates a release-scoped Secret.
   moduleDownloadTokenSecretName: ""
+  # schematicManagement.enabled allows Schematic writes under the Schematic write rule. Set it to false for a read-only catalog.
+  schematicManagement:
+    enabled: true
+  # jev configures suggest, advise, and handoff. secretNames are the Secrets that GroupBindings may reference;
+  # they are granted to the server ServiceAccount as RBAC resourceNames. defaultSecretRef is an optional fallback
+  # for callers without a binding.
+  jev:
+    suggest:
+      enabled: false
+      secretNames: []
+    defaultSecretRef: ""
   # OIDC authentication settings. When enabled, the server validates OIDC JWTs
   # issued by Dex (or any compatible OIDC provider) before proxying requests to
   # the Kubernetes API. This is the recommended auth mode for production; it
@@ -476,6 +495,29 @@ assembly:
   # Writable validation workspace mounted into the otherwise read-only server container.
   workDir: /var/lib/opendepot/assembly
   workspaceSizeLimit: 1Gi
+
+## MCP Servers (agent controller reconciliation and version controller sync; disabled by default)
+mcp:
+  enabled: false
+  allowedRegistries:
+    npm:
+      - registry.npmjs.org
+    pypi:
+      - pypi.org
+      - files.pythonhosted.org
+  pypi:
+    # Wheel platforms used when a PyPI package does not specify one.
+    defaultPlatforms:
+      - manylinux_2_28_x86_64
+      - manylinux_2_28_aarch64
+      - macosx_11_0_arm64
+
+## Built-in Schematics
+schematics:
+  # builtin installs the Schematics under files/schematics into the release namespace. Empty (the default)
+  # follows assembly.enabled.
+  builtin:
+    enabled: ""
 
 ## Dex OIDC provider (subchart)
 # When dex.enabled=true, Dex is deployed as an OIDC identity broker. It

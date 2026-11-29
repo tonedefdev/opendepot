@@ -66,6 +66,17 @@ spec:
         {{- end }}
         {{- if .Values.oci.enabled }}
         - "--oci-allowed-registries={{ join "," .Values.oci.allowedRegistries }}"
+        - --oci-enabled
+        {{- if .Values.oci.helmRepository.enabled }}
+        - --helm-repo-enabled
+        {{- end }}
+        {{- end }}
+        - --schematic-management-enabled={{ .Values.server.schematicManagement.enabled }}
+        {{- if .Values.server.jev.suggest.enabled }}
+        - --jev-suggest-enabled
+        {{- end }}
+        {{- if .Values.server.jev.defaultSecretRef }}
+        - "--jev-default-secret={{ .Values.server.jev.defaultSecretRef }}"
         {{- end }}
         {{- if and .Values.server.oidc.enabled .Values.server.oidc.dexProxy.enabled }}
         {{- if not .Values.dex.enabled }}

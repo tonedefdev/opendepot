@@ -439,6 +439,32 @@ func TestServerFlagConfiguration(t *testing.T) {
 				"--stats-prometheus-url=https://prometheus.example.com",
 			},
 		},
+		"oci, helm repository, schematic management, and jev suggest": {
+			values: map[string]string{
+				"oci.enabled":                        "true",
+				"server.jev.suggest.enabled":         "true",
+				"server.jev.defaultSecretRef":        "team-a-jev",
+				"server.schematicManagement.enabled": "false",
+			},
+			contains: []string{
+				"--oci-enabled",
+				"--helm-repo-enabled",
+				"--jev-suggest-enabled",
+				"--jev-default-secret=team-a-jev",
+				"--schematic-management-enabled=false",
+			},
+		},
+		"helm repository and jev suggest disabled": {
+			values: map[string]string{
+				"oci.enabled":                "true",
+				"oci.helmRepository.enabled": "false",
+			},
+			contains: []string{
+				"--oci-enabled",
+				"--schematic-management-enabled=true",
+			},
+			notContains: []string{"--helm-repo-enabled", "--jev-suggest-enabled", "--jev-default-secret"},
+		},
 	}
 
 	for name, test := range tests {
@@ -800,7 +826,7 @@ func TestOCIBuildsEnabledRendersResources(t *testing.T) {
 	args := strings.Join(version.Spec.Template.Spec.Containers[1].Args, " ")
 	assert.Contains(t, args, "--oci-builds-enabled=true")
 	assert.Contains(t, args, "--oci-builds-namespace=opendepot-builds")
-	assert.Contains(t, args, "--oci-builds-helper-image=ghcr.io/tonedefdev/opendepot/version-controller:0.12.0")
+	assert.Contains(t, args, "--oci-builds-helper-image=ghcr.io/tonedefdev/opendepot/version-controller:0.13.0")
 	assert.Contains(t, args, "--oci-builds-require-scanning=true")
 	assert.Contains(t, args, "--oci-build-broker-addr=:8090")
 	assert.Contains(t, args, "--oci-build-broker-url=http://version-controller-build-broker.opendepot-system.svc:8090")
@@ -862,7 +888,7 @@ func TestOCIBuildsAdmissionPolicyAllowList(t *testing.T) {
 		}
 	}
 	assert.Contains(t, allowList, `"moby/buildkit:v0.35.1-rootless@sha256:7d02292556e66feea6d2d89b7ec143503b57e4f59a4efc6b7ece8547e4d3e5be"`)
-	assert.Contains(t, allowList, `"ghcr.io/tonedefdev/opendepot/version-controller:0.12.0"`)
+	assert.Contains(t, allowList, `"ghcr.io/tonedefdev/opendepot/version-controller:0.13.0"`)
 
 	binding := findResource(t, resources, "ValidatingAdmissionPolicyBinding", "opendepot-build-pods")
 	namespaces, _, err := unstructured.NestedString(binding.Object, "spec", "matchResources", "namespaceSelector", "matchLabels", "kubernetes.io/metadata.name")
@@ -1115,6 +1141,163 @@ func TestServerRBACSchematicVerbs(t *testing.T) {
 	assert.ElementsMatch(t, []string{"get", "list", "watch"}, schematicVerbs(renderChart(t, map[string]string{
 		"server.schematicManagement.enabled": "false",
 	}, nil)))
+}
+
+func TestChartVersion(t *testing.T) {
+	chartYAML, err := os.ReadFile(filepath.Join(chartPath(t), "Chart.yaml"))
+	require.NoError(t, err)
+
+	chart := unmarshal[map[string]any](t, string(chartYAML))
+	assert.Equal(t, "0.13.0", chart["version"])
+	assert.Equal(t, "0.13.0", chart["appVersion"])
+}
+
+func TestBuiltinSchematics(t *testing.T) {
+	builtinNames := []string{"agent-code-review-loop", "tofu-lambda-for-each", "tutorial-agent-basics", "tutorial-tofu-basics"}
+
+	tests := map[string]struct {
+		values        map[string]string
+		expectedNames []string
+	}{
+		"disabled by default": {
+			values: map[string]string{},
+		},
+		"follows assembly line": {
+			values: map[string]string{
+				"assembly.enabled": "true",
+				"ui.baseUrl":       "https://registry.example.com",
+			},
+			expectedNames: builtinNames,
+		},
+		"explicitly disabled with assembly line": {
+			values: map[string]string{
+				"assembly.enabled":           "true",
+				"ui.baseUrl":                 "https://registry.example.com",
+				"schematics.builtin.enabled": "false",
+			},
+		},
+		"explicitly enabled without assembly line": {
+			values: map[string]string{
+				"schematics.builtin.enabled": "true",
+			},
+			expectedNames: builtinNames,
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			var schematics []unstructured.Unstructured
+			for _, resource := range renderedResources(t, renderChart(t, test.values, nil)) {
+				if resource.GetKind() == "Schematic" {
+					schematics = append(schematics, resource)
+				}
+			}
+
+			var names []string
+			for _, schematic := range schematics {
+				names = append(names, schematic.GetName())
+				assert.Equal(t, "opendepot.defdev.io/v1alpha1", schematic.GetAPIVersion())
+				assert.Equal(t, "default", schematic.GetNamespace())
+				assert.Equal(t, "true", schematic.GetLabels()["opendepot.defdev.io/builtin"])
+
+				source, _, err := unstructured.NestedString(schematic.Object, "spec", "origin", "source")
+				require.NoError(t, err)
+				assert.Equal(t, "Builtin", source)
+			}
+			assert.ElementsMatch(t, test.expectedNames, names)
+		})
+	}
+}
+
+func TestServerJevSecretRBAC(t *testing.T) {
+	t.Run("absent without secret names", func(t *testing.T) {
+		resources := renderedResources(t, renderTemplate(t, nil, nil, "templates/server-rbac.yaml"))
+		assert.False(t, hasResource(resources, "Role", "server-jev-secret-reader"))
+		assert.False(t, hasResource(resources, "RoleBinding", "server-jev-secret-reader-binding"))
+	})
+
+	t.Run("namespace scoped get on named secrets", func(t *testing.T) {
+		resources := renderedResources(t, renderTemplate(t, map[string]string{
+			"server.jev.suggest.secretNames[0]": "team-a-jev",
+			"server.jev.suggest.secretNames[1]": "team-b-jev",
+		}, nil, "templates/server-rbac.yaml"))
+
+		role := findResource(t, resources, "Role", "server-jev-secret-reader")
+		assert.Equal(t, "opendepot-system", role.GetNamespace())
+
+		rules, _, err := unstructured.NestedSlice(role.Object, "rules")
+		require.NoError(t, err)
+		require.Len(t, rules, 1)
+
+		rule := rules[0].(map[string]interface{})
+		assert.Equal(t, []interface{}{""}, rule["apiGroups"])
+		assert.Equal(t, []interface{}{"secrets"}, rule["resources"])
+		assert.Equal(t, []interface{}{"get"}, rule["verbs"])
+		assert.Equal(t, []interface{}{"team-a-jev", "team-b-jev"}, rule["resourceNames"])
+
+		binding := findResource(t, resources, "RoleBinding", "server-jev-secret-reader-binding")
+		assert.Equal(t, "opendepot-system", binding.GetNamespace())
+
+		subjects, _, err := unstructured.NestedSlice(binding.Object, "subjects")
+		require.NoError(t, err)
+		require.Len(t, subjects, 1)
+		assert.Equal(t, "server", subjects[0].(map[string]interface{})["name"])
+	})
+}
+
+func TestMCPConfiguration(t *testing.T) {
+	mcpValues := map[string]string{
+		"mcp.enabled":                   "true",
+		"version.image.mcpVariant":      "true",
+		"mcp.allowedRegistries.npm[0]":  "registry.example.com",
+		"mcp.allowedRegistries.pypi[0]": "pypi.example.com",
+		"mcp.pypi.defaultPlatforms[0]":  "manylinux_2_28_x86_64",
+	}
+	mcpFlags := []string{
+		"--mcp-allowed-npm-registries=registry.example.com",
+		"--mcp-allowed-pypi-indexes=pypi.example.com",
+		"--mcp-pypi-default-platforms=manylinux_2_28_x86_64",
+	}
+
+	tests := map[string]struct {
+		values map[string]string
+		flags  []string
+		tag    string
+	}{
+		"disabled by default": {
+			values: map[string]string{},
+			tag:    "0.13.0",
+		},
+		"enabled with the MCP image variant": {
+			values: mcpValues,
+			flags:  mcpFlags,
+			tag:    "0.13.0-mcp",
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			version := unmarshal[appsv1.Deployment](t, renderTemplate(t, test.values, nil, "templates/version-deployment.yaml"))
+			require.Len(t, version.Spec.Template.Spec.Containers, 2)
+			for _, container := range version.Spec.Template.Spec.Containers {
+				assert.Equal(t, "ghcr.io/tonedefdev/opendepot/version-controller:"+test.tag, container.Image)
+			}
+			versionArgs := strings.Join(version.Spec.Template.Spec.Containers[1].Args, " ")
+
+			depot := unmarshal[appsv1.Deployment](t, renderTemplate(t, test.values, nil, "templates/depot-deployment.yaml"))
+			require.NotEmpty(t, depot.Spec.Template.Spec.Containers)
+			depotArgs := strings.Join(depot.Spec.Template.Spec.Containers[0].Args, " ")
+
+			for _, flag := range test.flags {
+				assert.Contains(t, versionArgs, flag)
+				assert.Contains(t, depotArgs, flag)
+			}
+			if len(test.flags) == 0 {
+				assert.NotContains(t, versionArgs, "--mcp-")
+				assert.NotContains(t, depotArgs, "--mcp-")
+			}
+		})
+	}
 }
 
 func copyChart(t *testing.T, source, destination string) {
