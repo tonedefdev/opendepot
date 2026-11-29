@@ -32,7 +32,8 @@ import { AgentConfigSnippet, AgentDefinition, AgentMetadataChips } from "@/compo
 import { SectionCard } from "@/components/SectionCard";
 import SourceRefChip from "@/components/SourceRefChip";
 import RiskMeter from "@/components/RiskMeter";
-import { KindLabel, SyncStatus, displayVersion } from "@/components/resourceDisplay";
+import { KindLabel, LabelValue, SyncStatus, displayVersion } from "@/components/resourceDisplay";
+import { MCPServerSections, OCIArtifactSections } from "./RegistryArtifactSections";
 import { DepotKindIcon } from "@/components/DepotKindIcon";
 import { monoMetaChipSx } from "@/components/chipStyles";
 import { canEditJevExemptions } from "@/components/security-policies/jevExemptions";
@@ -46,6 +47,8 @@ const KIND_PLURALS: Record<string, string> = {
   skill: "Skills",
   module: "Modules",
   provider: "Providers",
+  ociartifact: "OCI artifacts",
+  mcpserver: "MCP servers",
 };
 
 interface PageProps {
@@ -54,20 +57,6 @@ interface PageProps {
     kind: string;
     name: string;
   }>;
-}
-
-function LabelValue({ label, value }: { label: string; value?: React.ReactNode }) {
-  if (!value && value !== 0) return null;
-  return (
-    <Box display="flex" gap={1} mb={0.75} alignItems="baseline">
-      <Typography variant="body2" sx={{ color: "text.secondary", minWidth: 170, flexShrink: 0, fontSize: "0.8125rem" }}>
-        {label}
-      </Typography>
-      <Typography variant="body2" sx={{ fontFamily: "var(--od-font-mono)", fontSize: "0.8125rem", wordBreak: "break-all" }}>
-        {value}
-      </Typography>
-    </Box>
-  );
 }
 
 function compareVersionDesc(a: string, b: string): number {
@@ -155,6 +144,9 @@ export default async function ResourceDetailPage({ params }: PageProps) {
   );
   const isProviderKind = kind === "provider";
   const isAgentKind = kind === "skill" || kind === "agent";
+  const isOCIArtifactKind = kind === "ociartifact";
+  const isMCPServerKind = kind === "mcpserver";
+  const isRegistryArtifactKind = isOCIArtifactKind || isMCPServerKind;
   const jevCanEdit = detail.jevAssessment?.blocked && detail.jevAssessment.contentDigest ? await canCreateJevExemption(namespace, token) : false;
   const jevResource = { kind: kind === "skill" ? "Skill" : "Agent", name } as const;
   const jevUnblock = detail.jevAssessment && isAgentKind ? describeJevUnblock({ unblock: detail.jevUnblock, namespace }) : null;
@@ -163,7 +155,7 @@ export default async function ResourceDetailPage({ params }: PageProps) {
   // The list response carries the block on the resource; the detail response carries it on the assessment.
   const headerResource = { ...detail, blocked: jevBlocked, blockReasons: jevBlockReasons };
 
-  const contract = isProviderKind || isAgentKind ? null : await getContract(namespace, kind, name, undefined, token).catch(() => null);
+  const contract = isProviderKind || isAgentKind || isRegistryArtifactKind ? null : await getContract(namespace, kind, name, undefined, token).catch(() => null);
 
   const rawBase = process.env.NEXT_PUBLIC_BASE_URL ?? "";
   const registryHost = rawBase ? new URL(rawBase).host : "your-opendepot-host";
@@ -294,7 +286,9 @@ export default async function ResourceDetailPage({ params }: PageProps) {
       )}
 
       {/* Usage */}
-      {!isAgentKind && (
+      {isOCIArtifactKind && <OCIArtifactSections detail={detail} registryHost={registryHost} registryBaseUrl={registryBaseUrl} />}
+      {isMCPServerKind && <MCPServerSections detail={detail} registryHost={registryHost} registryBaseUrl={registryBaseUrl} />}
+      {!isAgentKind && !isRegistryArtifactKind && (
       <SectionCard icon={<CodeIcon fontSize="small" />} title="Usage">
         <UsageSnippet
           kind={isProviderKind ? "provider" : "module"}

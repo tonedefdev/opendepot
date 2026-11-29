@@ -22,6 +22,8 @@ const KIND_HEADERS: Record<string, { title: string; kind: DepotKind }> = {
   skill: { title: "Skills", kind: "skill" },
   module: { title: "Modules", kind: "module" },
   provider: { title: "Providers", kind: "provider" },
+  ociartifact: { title: "OCI artifacts", kind: "ociartifact" },
+  mcpserver: { title: "MCP servers", kind: "mcpserver" },
 };
 
 interface PageProps {

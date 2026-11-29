@@ -37,6 +37,9 @@ import ExtensionOutlinedIcon from "@mui/icons-material/ExtensionOutlined";
 import SmartToyOutlinedIcon from "@mui/icons-material/SmartToyOutlined";
 import ViewModuleOutlinedIcon from "@mui/icons-material/ViewModuleOutlined";
 import CloudOutlinedIcon from "@mui/icons-material/CloudOutlined";
+import Inventory2OutlinedIcon from "@mui/icons-material/Inventory2Outlined";
+import HubOutlinedIcon from "@mui/icons-material/HubOutlined";
+import AccountTreeOutlinedIcon from "@mui/icons-material/AccountTreeOutlined";
 import LightModeIcon from "@mui/icons-material/LightMode";
 import DarkModeIcon from "@mui/icons-material/DarkMode";
 import Link from "next/link";
@@ -60,6 +63,8 @@ const REGISTRY_KIND_LINKS: { label: string; kind: string; icon: typeof GridViewI
   { label: "Skills", kind: "skill", icon: ExtensionOutlinedIcon },
   { label: "Modules", kind: "module", icon: ViewModuleOutlinedIcon },
   { label: "Providers", kind: "provider", icon: CloudOutlinedIcon },
+  { label: "OCI artifacts", kind: "ociartifact", icon: Inventory2OutlinedIcon },
+  { label: "MCP servers", kind: "mcpserver", icon: HubOutlinedIcon },
 ];
 const SIDEBAR_PREFERENCE_MAX_AGE = 60 * 60 * 24 * 365;
 interface Namespace {
@@ -452,6 +457,26 @@ export default function Sidebar({
               <ListItemText
                 primary="Assembly Line"
                 primaryTypographyProps={{ fontSize: "0.8125rem", fontWeight: pathname === "/assembly" ? 600 : 400 }}
+              />
+            </ListItemButton>
+          </ListItem>
+          <ListItem disablePadding>
+            <ListItemButton
+              component={Link}
+              href="/assembly/schematics"
+              selected={pathname === "/assembly/schematics"}
+              sx={{
+                mx: 1,
+                borderRadius: "6px",
+                py: 0.5,
+                "&.Mui-selected": { background: selectedBg, color: "primary.main" },
+                "&.Mui-selected:hover": { background: selectedHoverBg },
+              }}
+            >
+              <AccountTreeOutlinedIcon sx={{ fontSize: 16, mr: 1, opacity: 0.8 }} />
+              <ListItemText
+                primary="Schematics"
+                primaryTypographyProps={{ fontSize: "0.8125rem", fontWeight: pathname === "/assembly/schematics" ? 600 : 400 }}
               />
             </ListItemButton>
           </ListItem>
@@ -870,6 +895,21 @@ export default function Sidebar({
           }}
         >
           <PrecisionManufacturingIcon sx={{ fontSize: 20 }} />
+        </IconButton>
+      </Tooltip>
+      <Tooltip title="Schematics" placement="right">
+        <IconButton
+          component={Link}
+          href="/assembly/schematics"
+          aria-label="Schematics"
+          sx={{
+            color: pathname === "/assembly/schematics" ? "primary.main" : "text.secondary",
+            borderRadius: "6px",
+            bgcolor: pathname === "/assembly/schematics" ? selectedBg : "transparent",
+            "&:hover": { bgcolor: hoverTintBg },
+          }}
+        >
+          <AccountTreeOutlinedIcon sx={{ fontSize: 20 }} />
         </IconButton>
       </Tooltip>
       <Tooltip title="Depots" placement="right">

@@ -454,6 +454,31 @@ describe("ResourceDetailPage", () => {
       agentMetadata: { model: "gpt-x", tools: ["grep"] },
     });
 
+    it("renders the OCI artifact sections and skips the contract fetch", async () => {
+      vi.mocked(getResourceDetail).mockResolvedValue(
+        baseDetail({ kind: "ociartifact", name: "chart", artifactType: "Helm", digest: "sha256:abc", tagDrift: true }),
+      );
+
+      await renderPage("ociartifact", "chart");
+
+      expect(getContract).not.toHaveBeenCalled();
+      expect(screen.getByText("Artifact")).toBeTruthy();
+      expect(screen.getByTestId("tag-drift-chip")).toBeTruthy();
+      expect(vi.mocked(UsageSnippet).mock.lastCall?.[0]).toMatchObject({ kind: "ociartifact", artifactType: "Helm", digest: "sha256:abc" });
+    });
+
+    it("renders the MCP server sections and skips the contract fetch", async () => {
+      vi.mocked(getResourceDetail).mockResolvedValue(
+        baseDetail({ kind: "mcpserver", name: "tools", sourceType: "Source", transport: "stdio", runnable: false }),
+      );
+
+      await renderPage("mcpserver", "tools");
+
+      expect(getContract).not.toHaveBeenCalled();
+      expect(screen.getByText("MCP Server")).toBeTruthy();
+      expect(screen.getAllByText("Not runnable").length).toBeGreaterThan(0);
+    });
+
     it("renders agent-specific sections and skips contract, usage, and readme", async () => {
       vi.mocked(getResourceDetail).mockResolvedValue(agentDetail);
 

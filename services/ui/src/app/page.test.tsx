@@ -186,6 +186,16 @@ describe("HomePage", () => {
     expect(lastHeaderProps()).toMatchObject({ title: "Providers", description: undefined });
   });
 
+  it.each([
+    { kind: "ociartifact", title: "OCI artifacts" },
+    { kind: "mcpserver", title: "MCP servers" },
+  ])("titles the page for the $kind kind filter", async ({ kind, title }) => {
+    await renderPage({ kind });
+
+    expect(lastHeaderProps()).toMatchObject({ title, description: undefined });
+    expect(lastListResourcesArgs()[0]).toMatchObject({ kind });
+  });
+
   it("uses the registry explorer title for an unknown or absent kind", async () => {
     await renderPage({ kind: "widget" });
 
