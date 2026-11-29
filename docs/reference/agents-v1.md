@@ -1,6 +1,6 @@
 # agents.v1 Protocol
 
-The `server` exposes skills and agents under the agents.v1 protocol at `/opendepot/agents/v1/`. `{kind}` is `skills` or `agents`.
+The `server` exposes skills, agents, and MCP servers under the agents.v1 protocol at `/opendepot/agents/v1/`. `{kind}` is `skills`, `agents`, or `mcpserver`.
 
 | Method | Path | Purpose |
 |--------|------|---------|
@@ -9,7 +9,11 @@ The `server` exposes skills and agents under the agents.v1 protocol at `/opendep
 | GET | `/opendepot/agents/v1/{namespace}/{kind}/{name}/{version}/archive` | Download the packaged archive. |
 | GET | `/opendepot/agents/v1/{namespace}/{kind}/{name}/{version}/SHA256SUMS` | Return the checksums for the archive. |
 | GET | `/opendepot/agents/v1/{namespace}/{kind}/{name}/{version}/SHA256SUMS.sig` | Return the GPG signature for `SHA256SUMS`. |
-| GET | `/opendepot/agents/v1/catalog` | List the skills and agents the caller can see. |
+| GET | `/opendepot/agents/v1/catalog` | List the skills, agents, and MCP servers the caller can see. |
+| POST | `/opendepot/agents/v1/suggest` | Rank catalog items against a task. Requires `--jev-suggest-enabled`. |
+| POST | `/opendepot/agents/v1/handoff` | Return a handoff decision for an Agent Assembly link. Requires `--jev-suggest-enabled`. |
+
+The `suggest` and `handoff` routes are registered only when the server runs with `--jev-suggest-enabled`. Without the flag, both return `404`.
 
 When OIDC is enabled, GroupBinding authorization gates the artifact handlers. These include the agent and skill metadata, the versions, `SHA256SUMS`, `SHA256SUMS.sig`, and archive requests. The `skillResources` and `agentResources` fields of a GroupBinding control which skills and agents a group can read. A denied request returns `403 Forbidden`.
 
@@ -33,7 +37,7 @@ Archive extraction enforces a decompressed-size budget of 2 GiB and a cap of 10,
 
 An invalid parameter returns `400`. A page past the end returns `200` with an empty `items` array. The response has `items`, `totalCount`, `page`, and `pageSize`. Items are sorted by namespace, kind, and name. If the server cannot list the resources, it returns `500` and no partial catalog.
 
-Each item has `kind` (`skill` or `agent`), `namespace`, `name`, `status`, `latestVersion`, `riskLevel`, `riskScore`, `unavailableCandidate`, and `description`. `latestVersion` is omitted when no version is installable. `unavailableCandidate` is the newest unavailable candidate, in the same shape as the [unavailableCandidates](../guides/agents.md#unavailable-candidates) entries. It is omitted when there is none. `description` is omitted when the latest installable version has none. See [Descriptions](#descriptions).
+Each item has `kind` (`skill`, `agent`, or `mcpserver`), `namespace`, `name`, `status`, `latestVersion`, `riskLevel`, `riskScore`, `unavailableCandidate`, and `description`. `latestVersion` is omitted when no version is installable. `unavailableCandidate` is the newest unavailable candidate, in the same shape as the [unavailableCandidates](../guides/agents.md#unavailable-candidates) entries. It is omitted when there is none. `description` is omitted when the latest installable version has none. See [Descriptions](#descriptions).
 
 | Status | Meaning |
 |--------|---------|
@@ -54,6 +58,87 @@ Each item can include `description`. It is the `description` from the frontmatte
 ### Detail fields for describe
 
 `opendepot describe skill` and `opendepot describe agent` read the UI browse detail endpoint, `GET /opendepot/ui/v1/resources/{namespace}/{kind}/{name}`, not the catalog. The table and `--json` output show the same fields, under the same visibility rules. The detail includes `latestVersion`, `synced`, `syncStatus`, `hasUnsyncedVersions`, `public`, `blocked`, `blockReasons`, `jevRiskLevel`, `sourceRef`, `sourceCommit`, `sourcePath`, `repoUrl`, `repoOwner`, `scanCounts`, `lastScanned`, `totalDownloads`, `lastDownloadedAt`, `definitionFileName`, `definitionContent`, `agentMetadata` (`name`, `description`, `tools`, `model`), `storageConfig` (`backend`, `bucket`, `region`, `key`, `directoryPath`, `accountName`, `accountUrl`, `subscriptionID`, `resourceGroup`, `presignEnabled`, `presignTTL`), `githubConfig` (`useAuthenticatedClient`), and `sourceScanFindings`. Each finding has `vulnerabilityID`, `pkgName`, `installedVersion`, `fixedVersion`, `severity`, `title`, `exempted`, `exemptionReason`, and `exemptedBy`. The table shows the storage, GitHub, and finding fields in rows and writes finding text through the same sanitizer as the rest of the table. Unset storage and GitHub settings are `null` in `--json`, and `sourceScanFindings` is `[]` when there are none. Each entry in `versions` has `name`, `version`, `synced`, `syncStatus`, `branchPhase`, `blocked`, `blockReasons`, `fileName`, `checksum`, `archiveSizeBytes`, `downloadCount`, `lastDownloadedAt`, `lastScanned`, `scanCounts`, `schemaState`, `schemaMessage`, and `schemaAttemptedAt`. The detail also includes `jevAssessment`, `jevExemptionGovernance`, `jevUnblock`, and `jevThresholds`. Policy names in the governance and unblock fields are omitted for OIDC callers. The table omits empty fields, and `definitionContent` appears only in `--json`. `description` is untrusted author text and is shown as plain text.
+
+## MCPServer downloads
+
+`{kind}` is `mcpserver` for MCPServer resources. The `versions`, `SHA256SUMS`, and `SHA256SUMS.sig` routes behave the same as for skills and agents. The `download` route returns `AgentImageDownloadResponse` for MCPServer versions whose source type is `Image`. This response has no archive fields. It carries the OCI reference and digest instead.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `protocols` | array | Protocols the response supports. |
+| `kind` | string | `mcpserver`. |
+| `name` | string | MCPServer name. |
+| `version` | string | Version name. |
+| `yanked` | boolean | `true` when the version is yanked. |
+| `ociReference` | string | Pull reference in the form `host/namespace/repository@digest`. |
+| `ociDigest` | string | Manifest digest of the image. |
+| `assessment` | object | Jev assessment. Omitted when none exists. |
+
+```json
+{
+  "protocols": ["agents.v1"],
+  "kind": "mcpserver",
+  "name": "filesystem",
+  "version": "1.2.0",
+  "yanked": false,
+  "ociReference": "opendepot.example.com/platform/mcp-filesystem@sha256:4f1c...",
+  "ociDigest": "sha256:4f1c..."
+}
+```
+
+Use `ociDigest` to pin the image. The `ociReference` value includes the same digest.
+
+## Suggest and handoff
+
+Both endpoints accept JSON. The request body is limited in size. A body that is too large returns `413`, and a malformed body or trailing data returns `400`. Both responses set `Cache-Control: no-store`.
+
+### Suggest
+
+`POST /opendepot/agents/v1/suggest` ranks the catalog items the caller can see against a task.
+
+| Field | Type | Rules |
+|-------|------|-------|
+| `task` | string | The task description to rank against. |
+| `kind` | string | `skill`, `agent`, `mcpserver`, or `any`. `any` ranks every kind. |
+
+The response has `model`, `namedProbability`, and `suggestions`. Each suggestion is a catalog item with two more fields: `fits` (a score) and `reason` (a short explanation). Use `opendepot suggest` to call this endpoint from the CLI.
+
+### Handoff
+
+`POST /opendepot/agents/v1/handoff` returns the decision for one Agent Assembly link. The deterministic route policy runs first. Jev never overrides a deny.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `assemblyDigest` | string | Digest of the assembly graph. |
+| `graph` | object | The Agent Assembly graph document. |
+| `from` | string | Source node ID. |
+| `to` | string | Target node ID. |
+| `linkId` | string | Link ID. |
+| `iteration` | integer | Retry counter for a `retry` link. |
+| `summary` | string | Optional. The summary of the source output. |
+
+The response has the following fields:
+
+| Field | Description |
+|-------|-------------|
+| `proceed` | `true` when the handoff is allowed. |
+| `probability` | Jev probability score. |
+| `recommendedContext` | Context Jev recommends passing to the target. |
+| `model` | Model that produced the decision. |
+| `fallback` | `true` when the saved decision was used because Jev was unavailable. |
+| `code` | Denial code. Set only when the deterministic policy denies the handoff. |
+| `reason` | Denial reason. Set only when the deterministic policy denies the handoff. |
+
+An allowed `retry` link asks Jev for a runtime decision. When Jev is unavailable, the saved decision is returned with `fallback: true`.
+
+### Jev credential resolution
+
+The server reads the Jev token from a Kubernetes Secret in the server namespace. It resolves the Secret in this order:
+
+1. The `jevSecretRef` on the GroupBinding that matches the caller.
+2. `server.jev.defaultSecretRef` in the Helm values.
+
+The key inside the Secret defaults to `jevToken`. The server never reads Secrets from other namespaces. See [Assembly line configuration](../configuration/assembly-line.md#agent-assemblies) for the Helm values.
 
 ## Known limitations
 

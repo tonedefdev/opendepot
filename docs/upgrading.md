@@ -15,6 +15,54 @@ Breaking changes and upgrade steps for each OpenDepot release. Check this page b
     helm show crds opendepot/opendepot | kubectl apply --server-side -f -
     ```
 
+## v0.13.0
+
+v0.13.0 updates the chart and application version to `0.13.0`. This release adds OCI artifact mirroring and builds, MCP servers, Schematics, and the agent assemblies. It merges the Module and Provider controllers into one IaC controller.
+
+### Breaking Changes
+
+- **Module and Provider controllers merged into `iac-controller`.** The `module-controller` and `provider-controller` deployments no longer exist. The single `iac-controller` deployment runs both reconcilers. Move the `module.*` and `provider.*` values to `iac.*` (see [IaC values](#iac-values)).
+
+### New CRDs and RBAC
+
+The chart adds these CRDs: `OCIArtifact`, `MCPServer`, and `Schematic`. The `GroupBinding` CRD gains the `ociArtifactResources`, `mcpServerResources`, `schematicResources`, `schematicManagement`, `schematicNamespaces`, and `jevSecretRef` fields. Helm does not update CRDs during `helm upgrade`, so apply the chart CRDs before you upgrade.
+
+```bash
+kubectl apply --server-side -f chart/opendepot/crds/
+```
+
+Or, for a published chart:
+
+```bash
+helm show crds opendepot/opendepot | kubectl apply --server-side -f -
+```
+
+### IaC values
+
+The IaC controller reads `iac.*` values. Each `iac.<key>` falls back to `module.<key>`, then `provider.<key>`, then the built-in default. An unset `iac` key therefore keeps the value you set under the old names. The chart prints a deprecation warning when `module` or `provider` values are set.
+
+| Deprecated value | Replacement |
+|------------------|-------------|
+| `module.enabled`, `provider.enabled` | `iac.enabled` |
+| `module.replicaCount`, `provider.replicaCount` | `iac.replicaCount` |
+| `module.image.*`, `provider.image.*` | `iac.image.*` |
+| `module.resources`, `provider.resources` | `iac.resources` |
+| `module.nodeSelector`, `provider.nodeSelector` | `iac.nodeSelector` |
+| `module.tolerations`, `provider.tolerations` | `iac.tolerations` |
+| `module.affinity`, `provider.affinity` | `iac.affinity` |
+| `module.zapLogLevel`, `provider.zapLogLevel` | `iac.zapLogLevel` |
+
+The `module.*` and `provider.*` values are removed in 0.14.0.
+
+!!! note
+    `provider.enabled` defaulted to `false` in 0.12.0. The IaC controller is enabled by default, so provider mirroring runs after the upgrade unless you set `iac.enabled: false`.
+
+### Upgrade Steps
+
+1. Apply the CRDs from the 0.13.0 chart.
+2. Move `module.*` and `provider.*` values to `iac.*`.
+3. Run `helm upgrade`. Confirm the `iac-controller` deployment is running and that the old `module-controller` and `provider-controller` deployments are removed.
+
 ## v0.12.0
 
 v0.12.0 updates the chart and application version to `0.12.0`. This release adds the agents.v1 registry for Skills and Agents. The agent deployment sets a `RuntimeDefault` seccomp profile as part of this release.

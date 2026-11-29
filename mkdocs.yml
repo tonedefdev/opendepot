@@ -87,6 +87,8 @@ nav:
     - Users:
       - Consuming Modules: guides/modules.md
       - Consuming Providers: guides/providers.md
+      - Consuming Helm Charts: guides/helm.md
+      - Consuming MCP Servers: guides/mcp-servers.md
       - Consuming Agents and Skills:
         - Overview: guides/agents.md
         - Verify with Agent Hooks: guides/agents-hooks.md
@@ -100,12 +102,17 @@ nav:
         - Skill Details: guides/registry-explorer/skill-details.md
         - Depots: guides/registry-explorer/depots.md
         - Assembly Line: guides/assembly-line.md
+        - Assembly Line Guided Tour: guides/assembly-line-tutorial.md
+        - Agent Assemblies: guides/assembly-line-agents.md
+        - Schematics: guides/schematics.md
         - Stats: guides/registry-explorer/browse.md
         - Security Policies: guides/registry-explorer/security-policies.md
         - Browse API: guides/registry-explorer/api.md
     - Admins:
       - GitOps with Argo CD: guides/gitops.md
       - Depot (Pull-Based): guides/depot.md
+      - OCI Artifacts: guides/oci-artifacts.md
+      - In-Cluster OCI Builds: guides/oci-builds.md
       - Publishing Agents and Skills: guides/agents-publishing.md
       - Skill and Agent Checks: guides/agents-checks.md
       - Jev Assessment: guides/agents-jev.md
@@ -123,6 +130,8 @@ nav:
     - Version Constraints: reference/version-constraints.md
     - CLI: reference/cli.md
     - agents.v1 Protocol: reference/agents-v1.md
+    - OCI Distribution API: reference/oci-distribution.md
+    - Helm Repository API: reference/helm-repository.md
     - Helm Chart: helm-chart.md
     - Kubernetes RBAC:
       - reference/rbac/index.md

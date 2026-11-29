@@ -111,6 +111,50 @@ main.tf
 variables.tf
 ```
 
+## Agent assemblies
+
+Agent assemblies are the Assembly Line graphs for agent workflows. They use the same canvas, but their nodes are agents and their links are `uses`, `calls`, `delegates`, and `retry`. They are validated by the server, and the browser exports them as a ZIP with agent hook configuration. For the graph rules and hook setup, see [Agent Assemblies](../guides/assembly-line-agents.md).
+
+Jev advice for agent assemblies uses a token from the following sources, in order:
+
+1. The `jevSecretRef` on the caller's GroupBinding. The Secret must be in the server namespace.
+2. `server.jev.defaultSecretRef`, the fallback Secret for callers without a binding.
+
+The key defaults to `jevToken`. If no token is available, advice is unavailable, and the Assembly Line uses its deterministic fallback.
+
+```yaml
+server:
+  jev:
+    suggest:
+      enabled: true
+      secretNames:
+        - opendepot-jev-token
+    defaultSecretRef: opendepot-jev-token
+```
+
+`server.jev.suggest.secretNames` lists the Secrets that GroupBindings may reference. The chart grants them to the server ServiceAccount as RBAC `resourceNames`.
+
+## Schematic management
+
+Schematics are saved Assembly Line starting points. The server controls writes with `server.schematicManagement.enabled`, which defaults to `true`. Set it to `false` for a read-only catalog. Writes also require a GroupBinding with `schematicManagement: true` for the target namespace. See [Schematics](../guides/schematics.md#access-and-write-rules).
+
+```yaml
+server:
+  schematicManagement:
+    enabled: false
+```
+
+## Built-in Schematics
+
+The chart installs the built-in Schematics into the release namespace when `schematics.builtin.enabled` is `true`. When the value is empty, which is the default, the built-ins follow `assembly.enabled`. Built-in Schematics are read-only. To change one, duplicate it and edit the copy. See [Built-in Schematics](../guides/schematics.md#built-in-schematics).
+
+```yaml
+schematics:
+  builtin:
+    enabled: true
+```
+
+
 The archive excludes `.terraform`, lock files, state, CLI configuration,
 temporary files, and command output.
 

@@ -12,6 +12,11 @@ Assembly Line composes onboarded OpenDepot modules and providers into a validate
 
 Assembly Line is **OpenTofu-only** and **browser-local/export-only**: canvases persist in the browser's `localStorage` (nothing is saved server-side), and the only server-side artifact is the validated ZIP produced at export time.
 
+!!! tip "Related guides"
+    - [Guided tour](assembly-line-tutorial.md): a step-by-step walkthrough of the Tofu and Agent basics, with keyboard controls.
+    - [Agent assemblies](assembly-line-agents.md): compose Skills, Agents, and MCP servers into a graph and enforce it with a hook.
+    - [Schematics](schematics.md): save, share, and import reusable Assembly Line configurations.
+
 ![Assembly Line canvas connecting typed variables, a provider, and repeated modules](../img/assembly-line.png#only-dark)
 ![Assembly Line canvas connecting typed variables, a provider, and repeated modules](../img/assembly-line-light.png#only-light)
 

@@ -46,8 +46,10 @@ The server image bundles the binaries at `/opt/opendepot/cli/`. The image build 
 | `opendepot plan` | Show what `apply` would change, comparing the project and lock file with the registry. Downloads and verifies content, then writes nothing. Never prompts. |
 | `opendepot validate [path]` | Validate a `SKILL.md`, a skill directory, or an agent `.md` file. Defaults to the current directory when `path` is omitted. Frontmatter keys are checked against the union of all platform key sets. The command has no platform option. |
 | `opendepot verify` | Check the installed targets against `opendepot.lock.hcl` without network access. |
-| `opendepot list skills` or `opendepot list agents` | List the skills or agents on a registry. Read-only. See [List skills and agents](#list-skills-and-agents). |
-| `opendepot describe skill <namespace/name>` or `opendepot describe agent <namespace/name>` | Show every detail for one resource. `--json` prints them as JSON. |
+| `opendepot list skills`, `opendepot list agents`, or `opendepot list mcpservers` | List the skills, agents, or MCP servers on a registry. Read-only. See [List skills and agents](#list-skills-and-agents). |
+| `opendepot describe skill <namespace/name>`, `opendepot describe agent <namespace/name>`, or `opendepot describe mcpserver <namespace/name>` | Show every detail for one resource. `--json` prints them as JSON. |
+| `opendepot suggest <task>` | Rank the skills, agents, or MCP servers on a registry for a task. Requires Jev suggest on the registry. See [Suggest](#suggest). |
+| `opendepot assembly route` | Check one hand-off between Agent Assembly nodes. Used as a hook. Exits `0` to allow, `2` to deny, and `1` on error. See [Assembly route](#assembly-route). |
 
 Command failures are written to standard error in a distinct error section, with the source when available and the underlying details. Jev assessment output includes an `Error` row; `none reported` means the assessment did not report an error.
 
@@ -66,7 +68,7 @@ Flags apply to `opendepot apply` unless noted. `opendepot plan` accepts `--upgra
 
 ## opendepot.hcl
 
-`opendepot.hcl` declares the skills and agents a project uses. It has one optional `opendepot` block and any number of `agent_skill` and `agent` blocks.
+`opendepot.hcl` declares the skills, agents, and MCP servers a project uses. It has one optional `opendepot` block and any number of `agent_skill`, `agent`, and `mcp_server` blocks.
 
 ```hcl
 opendepot {
@@ -97,6 +99,36 @@ agent "code-reviewer" {
 | `registry` | No, in the `opendepot` block | The registry host that `opendepot list` queries, such as `registry.example.com`. Use a bare host, not a URL. `apply` and `plan` ignore it. |
 
 Each block label is the local name of the entry. Names must be unique within the file. An entry needs at least one install target, from `targets` or from `path`.
+
+### MCP servers
+
+An `mcp_server` block installs a Model Context Protocol server into the project's MCP client config files. The block label is `namespace/name`. The registry host comes from the `registry` attribute in the `opendepot` block.
+
+```hcl
+opendepot {
+  targets  = ["copilot"]
+  registry = "registry.example.com"
+}
+
+mcp_server "platform/filesystem" {
+  version = "~> 1.2"
+  targets = ["copilot", "claude", "codex"]
+}
+```
+
+| Field | Required | Purpose |
+|-------|----------|---------|
+| `version` | Yes | A version constraint. |
+| `targets` | Yes | Where to write the server entry. See the table below. |
+
+| Target | File |
+|--------|------|
+| `copilot` | `.vscode/mcp.json` |
+| `claude` | `.mcp.json` |
+| `codex` | `.codex/config.toml` |
+| A relative `.json` or `.toml` path | That file in the project |
+
+The CLI merges each server into the config file under the key `opendepot-<namespace>-<name>`. Other entries in the file stay in place. The named targets are project-level files, so commit them with the repository.
 
 ### Install targets
 
@@ -156,6 +188,8 @@ agent_skill "registry.example.com/my-org/release-notes" {
 | `signing_key` | The pinned GPG signing key fingerprint. |
 | `signature_hash` | The hash of the signed `SHA256SUMS` file. |
 | `hashes` | The `h1:` directory hash and the `zh:` archive hash of the package. |
+| `oci_digest` | The image digest for an `Image` MCP server. Set instead of `signature_hash` and `hashes`. |
+| `oci_reference` | The pull reference for an `Image` MCP server, including the digest. |
 | `installed` | One block per install target, labeled with the target name. Each records the `path` and the `h1:` `hash` of the installed content. |
 
 Commit this file. Paths for the `copilot` and `claude` targets are absolute home-directory paths, so the lock file is specific to the machine that last ran `apply`. Teammates on other machines get different paths after they run `apply`. Use `path` on an entry when the install must live in the repository.
@@ -209,7 +243,7 @@ When the registry has a newer version than the lock file, the plan shows it with
 
 ## List skills and agents
 
-`opendepot list skills` and `opendepot list agents` show the skills or agents on a registry. The command is read-only. It writes no files, and it prints nothing until every page of the catalog has loaded.
+`opendepot list skills`, `opendepot list agents`, and `opendepot list mcpservers` show the skills, agents, or MCP servers on a registry. The command is read-only. It writes no files, and it prints nothing until every page of the catalog has loaded.
 
 | Flag | Purpose |
 |------|---------|
@@ -246,6 +280,50 @@ The command reports these errors:
 | `401` or `403` | Not authorized. The message includes the HTTP status and tells you to run `opendepot login <host>` and retry. |
 | `404` | The registry does not support the agents.v1 catalog. It may be an older OpenDepot server. |
 | `5xx` | The catalog could not be listed. The message says that no results were shown. |
+
+## Suggest
+
+`opendepot suggest <task>` ranks the catalog for a task. It calls `POST /opendepot/agents/v1/suggest` on the registry. The command is read-only.
+
+| Flag | Default | Purpose |
+|------|---------|---------|
+| `--kind` | `any` | Rank only `skill`, `agent`, or `mcpserver`. `any` ranks every kind. |
+| `--registry <host>` | Project registry | The registry host to query. |
+| `--json` | Off | Print the suggestions as JSON. |
+
+The registry must run with Jev suggest enabled. The endpoint returns `404` otherwise. See [agents.v1 suggest](agents-v1.md#suggest-and-handoff).
+
+## Assembly route
+
+`opendepot assembly route` checks one hand-off between nodes of an Agent Assembly. Agent platforms call it as a hook before a subagent runs. You do not normally run it by hand.
+
+```bash
+opendepot assembly route \
+  --assembly assembly.json \
+  --from plan \
+  --to review \
+  --format copilot-hook
+```
+
+| Flag | Required | Purpose |
+|------|----------|---------|
+| `--assembly` | Yes | Path to the `assembly.json` file. |
+| `--from` | Yes | ID of the node that hands off work. |
+| `--to` | Yes | ID of the node that receives work. |
+| `--link` | No | ID of the link to route through. Defaults to any link from `--from` to `--to`. |
+| `--state` | No | Path to the retry counter state file. |
+| `--jev` | No | Ask the registry for a live stop-retrying decision. An unreachable registry falls back to the saved decision. |
+| `--registry` | No | Registry host for `--jev`. Defaults to the project registry. |
+| `--summary-file` | No | File with a hand-off summary sent with `--jev`. Only the first 4 KiB is read. |
+| `--format` | No | `text` (default, writes to standard error), `copilot-hook`, or `claude-hook` (JSON on standard output). |
+
+| Exit code | Meaning |
+|-----------|---------|
+| `0` | Allow. |
+| `2` | Deny. The platform blocks the hand-off. |
+| `1` | Error. The check could not run. |
+
+The hook matchers are `^(task|runSubagent|Agent|Task)$` for Copilot and `Agent|Task` for Claude. See [Assembly line agents](../guides/assembly-line-agents.md) for hook setup.
 
 ## Blocked versions
 

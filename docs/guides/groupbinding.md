@@ -68,6 +68,20 @@ spec:
 | `expression` | `string` | Yes | An [expr-lang](https://expr-lang.org/) boolean expression evaluated against the user's groups. Must return `true` or `false`. |
 | `moduleResources` | `[]string` | No | Glob patterns for module names the group may access. Empty list denies access to all modules. |
 | `providerResources` | `[]string` | No | Exact provider type names the group may access, or `["*"]` to allow all providers. Empty list denies access to all providers. |
+| `ociArtifactResources` | `[]string` | No | Glob patterns for OCIArtifact names the group may read through the `/v2/` registry and the UI. Empty list denies access. See [OCI Artifacts](oci-artifacts.md). |
+| `mcpServerResources` | `[]string` | No | Glob patterns for MCPServer names the group may access. Empty list denies access. See [MCP Servers](mcp-servers.md). |
+| `schematicResources` | `[]string` | No | Glob patterns for Schematic names the group may read. Empty list denies access. See [Schematics](schematics.md#access-and-write-rules). |
+| `schematicManagement` | `bool` | No | Allow the group to create, update, import, and delete Schematics in the namespaces listed in `schematicNamespaces`. Requires `server.schematicManagement.enabled`. |
+| `schematicNamespaces` | `[]string` | No | Namespaces where `schematicManagement` applies. |
+| `jevSecretRef` | `SecretKeySelector` | No | Secret in the server namespace that holds the Jev token for this group. The key defaults to `jevToken`. When unset, the server uses `server.jev.defaultSecretRef`. See [Assembly Line](../configuration/assembly-line.md#agent-assemblies). |
+
+### ociArtifactResources
+
+`ociArtifactResources` takes glob patterns for OCIArtifact names. A group with `ociArtifactResources: ["*"]` can read every OCIArtifact in the cluster. A caller with a GroupBinding that matches no pattern gets `404 NAME_UNKNOWN` for the repository, so the artifact stays hidden. Callers without a GroupBinding are governed by RBAC alone. See [OCI Artifacts](oci-artifacts.md#access).
+
+### schematicResources
+
+`schematicResources` takes glob patterns for Schematic names. It controls reads only. Writes also need `schematicManagement` and a namespace in `schematicNamespaces`. See [Schematics](schematics.md#access-and-write-rules).
 
 ### Expression Syntax
 

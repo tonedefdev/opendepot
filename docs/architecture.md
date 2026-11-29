@@ -72,20 +72,21 @@ The diagram shows two cooperating paths:
 
 ## Reconciliation Flow
 
-1. A user creates a `Module`, `Provider`, `Skill`, `Agent`, or `Depot` resource.
+1. A user creates a `Module`, `Provider`, `Skill`, `Agent`, `OCIArtifact`, `MCPServer`, or `Depot` resource.
 2. The Depot controller polls GitHub and the configured provider registry when a
    `Depot` is present. It resolves version constraints and reconciles discovered
    modules, providers, skills, and agents.
-3. The Module controller creates one `Version` resource for each module version.
-   The Provider controller creates one Version for each provider version and
-   operating system/architecture combination. The Agent controller creates one
-   Version for each Skill and Agent version.
+3. The IaC controller creates one `Version` resource for each module version and
+   each provider version and operating system/architecture combination. The Agent
+   controller creates one Version for each Skill, Agent, and MCPServer version.
+   The OCI controller reconciles OCIArtifact resources.
 4. The Version controller downloads the upstream artifact, computes its
    checksum, runs configured scans, and uploads it to storage. For Skills and
    Agents, it packages the source repository into an archive, signs
    `SHA256SUMS`, and runs the optional Jev assessment.
 5. The Server reads the Kubernetes resources and exposes synced versions through
-   the registry protocols and the agents.v1 protocol.
+   the registry protocols, the agents.v1 protocol, and the OCI and Helm
+   repository endpoints.
 6. Subsequent reconciliations repair drift, discover new releases, and preserve
    immutable artifact content according to the configured policy.
 
@@ -105,17 +106,22 @@ names in Depot status. Configure the polling interval with `pollingIntervalMinut
 
 See [Depot Discovery](guides/depot.md) for configuration examples.
 
-### Module and Provider Controllers
+### IaC Controller
 
-These controllers translate high-level registry resources into individual
+The IaC controller (`iac-controller`) runs the Module and Provider reconcilers in
+one deployment. It replaces the separate module and provider controllers used
+before 0.13.0. Its values live under `iac.*`. See
+[IaC Controller](helm-chart.md#iac-controller).
+
+These reconcilers translate high-level registry resources into individual
 version work items:
 
-- The Module controller creates a Version for each entry in
+- The Module reconciler creates a Version for each entry in
   `Module.spec.versions`.
-- The Provider controller creates a Version for each version and each requested
+- The Provider reconciler creates a Version for each version and each requested
   operating system and architecture.
-- Both controllers track the latest version and garbage-collect Versions removed
-  from `spec.versions`. When `versionHistoryLimit` is set, the Module and Provider controllers trim `spec.versions` to the newest N versions, and the removed Versions are garbage-collected.
+- Both reconcilers track the latest version and garbage-collect Versions removed
+  from `spec.versions`. When `versionHistoryLimit` is set, they trim `spec.versions` to the newest N versions, and the removed Versions are garbage-collected.
 
 A provider with two versions, two operating systems, and two architectures
 produces eight Version resources.
@@ -153,6 +159,12 @@ The Version controller performs the artifact work:
 UUID7 filenames prevent clients from guessing storage object names. When module
 immutability is enabled, reconciliation verifies that the stored checksum still
 matches the published version.
+
+### OCI Controller and Build Broker
+
+The OCI controller (`oci-controller`) reconciles `OCIArtifact` resources. It is disabled by default. Set `oci.enabled: true` to deploy it. An OCIArtifact mirrors an upstream OCI image, downloads a GitHub release asset, or builds an image from a GitHub source. The server serves the results through the read-only `/v2/` endpoints. See [OCI Artifacts](guides/oci-artifacts.md) and [OCI Distribution API](reference/oci-distribution.md).
+
+Builds run in the `opendepot-builds` namespace when `oci.builds.enabled` is `true`. The Version controller hosts the build broker. The build pod has no credentials. It fetches the source archive and uploads the OCI layout through the broker, using a one-time token for each request. The broker holds the GitHub token and storage credentials, and it checks each request against the Job that made it. See [In-Cluster OCI Builds](guides/oci-builds.md).
 
 ### Branch sourcing
 

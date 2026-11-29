@@ -74,19 +74,52 @@ helm install opendepot ./chart/opendepot \
 | `version.tolerations` | `[]` | Tolerations |
 | `version.affinity` | `{}` | Affinity rules |
 
-### Module Controller
+### IaC Controller
+
+The IaC controller runs the Module and Provider reconcilers in one deployment (`iac-controller`). It is enabled by default. Provider reconciliation has no separate switch; use `iac.enabled` to turn it off.
+
+Every `iac.*` key is optional. An unset key falls back to the deprecated `module.<key>` or `provider.<key>` value, then to the built-in default.
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `module.enabled` | `true` | Deploy the Module controller |
-| `module.replicaCount` | `1` | Number of replicas |
-| `module.zapLogLevel` | `""` | `--zap-log-level` passed to the controller. Leave empty for the default (`info`); set to `5` for verbose debug logging |
-| `module.image.repository` | `ghcr.io/tonedefdev/opendepot/module-controller` | Image repository |
-| `module.image.tag` | `""` | Per-service tag override |
-| `module.resources` | `100m / 128Mi / 128Mi` req (cpu / memory / ephemeral-storage), `512Mi` limit (memory) | Resource requests and limits |
-| `module.nodeSelector` | `{}` | Node selector |
-| `module.tolerations` | `[]` | Tolerations |
-| `module.affinity` | `{}` | Affinity rules |
+| `iac.enabled` | `true` | Deploy the IaC controller |
+| `iac.replicaCount` | `1` | Number of replicas |
+| `iac.zapLogLevel` | `""` | `--zap-log-level` passed to the controller. Leave empty for the default (`info`); set to `5` for verbose debug logging |
+| `iac.image.repository` | `ghcr.io/tonedefdev/opendepot/iac-controller` | Image repository |
+| `iac.image.tag` | `""` | Per-service tag override (falls back to `global.image.tag`) |
+| `iac.resources` | `100m / 128Mi / 128Mi` req (cpu / memory / ephemeral-storage), `1000m / 512Mi` limit (cpu / memory) | Resource requests and limits |
+| `iac.nodeSelector` | `{}` | Node selector |
+| `iac.tolerations` | `[]` | Tolerations |
+| `iac.affinity` | `{}` | Affinity rules |
+
+!!! warning
+    The `module` and `provider` values are deprecated. They still work in 0.13.0, and the chart prints a warning when they are set. They are removed in 0.14.0. The `module-controller` and `provider-controller` deployments no longer exist. Move these values to `iac.*`. See [Upgrading](../../docs/upgrading.md#v0130).
+
+### OCI Artifacts
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `oci.enabled` | `false` | Deploy the OCI controller and enable the `/v2/` read endpoints |
+| `oci.allowedRegistries` | `[]` | Upstream registry hosts that OCIArtifact mirrors may use. An empty list denies every mirror. Passed to depot, oci, version, and server |
+| `oci.helmRepository.enabled` | `true` | Serve the Helm chart repository index. Only takes effect when `oci.enabled=true` |
+| `oci.verify.defaultRequired` | `false` | Cluster-wide default for cosign verification when an artifact does not set `required` |
+| `oci.builds.enabled` | `false` | Enable in-cluster rootless BuildKit builds for OCIArtifact `build` sources. See [In-Cluster OCI Builds](../../docs/guides/oci-builds.md) |
+
+### MCP Servers
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `mcp.enabled` | `false` | Enable MCPServer reconciliation. Also set `version.image.mcpVariant=true` |
+| `mcp.allowedRegistries.npm` | `["registry.npmjs.org"]` | npm registry hosts that MCPServer `Npm` sources may use |
+| `mcp.allowedRegistries.pypi` | `["pypi.org", "files.pythonhosted.org"]` | PyPI hosts that MCPServer `PyPI` sources may use |
+| `mcp.pypi.defaultPlatforms` | `["manylinux_2_28_x86_64", "manylinux_2_28_aarch64", "macosx_11_0_arm64"]` | Wheel platforms used when a PyPI package does not specify `platforms` |
+
+### Schematics
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `server.schematicManagement.enabled` | `true` | Allow Schematic writes under the Schematic write rule. Set `false` for a read-only catalog |
+| `schematics.builtin.enabled` | `""` | Install the built-in Schematics into the release namespace. Empty follows `assembly.enabled` |
 
 ### Depot Controller
 
@@ -102,21 +135,9 @@ helm install opendepot ./chart/opendepot \
 | `depot.tolerations` | `[]` | Tolerations |
 | `depot.affinity` | `{}` | Affinity rules |
 
-### Provider Controller
+### Provider Mirroring
 
-The Provider controller is disabled by default. Enable it to mirror provider binaries from upstream provider registries (`registry.opentofu.org` or `registry.terraform.io`) into your registry.
-
-| Parameter | Default | Description |
-|-----------|---------|-------------|
-| `provider.enabled` | `false` | Deploy the Provider controller |
-| `provider.replicaCount` | `1` | Number of replicas |
-| `provider.zapLogLevel` | `""` | `--zap-log-level` passed to the controller. Leave empty for the default (`info`); set to `5` for verbose debug logging |
-| `provider.image.repository` | `ghcr.io/tonedefdev/opendepot/provider-controller` | Image repository |
-| `provider.image.tag` | `""` | Per-service tag override |
-| `provider.resources` | `100m / 128Mi` req, `512Mi` limit | Resource requests and limits |
-| `provider.nodeSelector` | `{}` | Node selector |
-| `provider.tolerations` | `[]` | Tolerations |
-| `provider.affinity` | `{}` | Affinity rules |
+Provider mirroring runs in the IaC controller (see [IaC Controller](#iac-controller)). It mirrors provider binaries from upstream provider registries (`registry.opentofu.org` or `registry.terraform.io`) into your registry. Provider archives can be several hundred megabytes each, so size the `iac.resources` and storage for your provider set.
 
 ### Server
 
@@ -250,11 +271,11 @@ The filesystem storage backend uses a shared `PersistentVolumeClaim` (or a `host
 | `storage.filesystem.storageClassName` | `""` | `StorageClass` for the PVC. Must support `ReadWriteMany` |
 | `storage.filesystem.size` | `10Gi` | PVC storage request |
 
-When `hostPath` is set, an `initContainer` (`busybox:1.37`) runs as root to `chown` the mount point to UID `65532` before the main containers start.
+When `hostPath` is set, an `initContainer` (`busybox:1.38.0`) runs as root to `chown` the mount point to UID `65532` before the main containers start.
 
 ### Prometheus monitoring
 
-The chart can optionally bundle a minimal `kube-prometheus-stack` installation by setting `monitoring.bundled.enabled=true`. It is disabled by default because the Prometheus Operator requires cluster-wide RBAC. Grafana, Alertmanager, and node exporters remain disabled unless enabled explicitly.
+The chart can optionally bundle a minimal `kube-prometheus-stack` installation (pinned to `89.2.*`) by setting `monitoring.bundled.enabled=true`. It is disabled by default because the Prometheus Operator requires cluster-wide RBAC. Grafana, Alertmanager, and node exporters remain disabled unless enabled explicitly.
 
 OpenDepot exposes download counters and registry state gauges from the `server` Service on the `metrics` port (`9090`) at `/metrics`. The chart creates a `ServiceMonitor` that selects that Service in `global.namespace`, scrapes it every 15 seconds, and uses a 10-second scrape timeout. The ServiceMonitor is enabled by default, but requires a Prometheus Operator; set `server.metrics.serviceMonitor.additionalLabels` when the external operator selects ServiceMonitors by label. Set `server.metrics.serviceMonitor.enabled=false` to disable it.
 
@@ -327,7 +348,7 @@ When `server.tls.enabled=true` uses a privately signed in-cluster certificate, s
 
 ### Dex (OIDC Identity Broker)
 
-Dex is bundled as a Helm subchart. When `dex.enabled=true`, Dex is deployed as an OIDC identity broker that federates upstream IdPs (Entra ID, Okta, GitHub, LDAP, and more) and issues standard OIDC JWTs that the OpenDepot server validates locally via JWKS.
+Dex is bundled as a Helm subchart pinned to `0.24.*`. When `dex.enabled=true`, Dex is deployed as an OIDC identity broker that federates upstream IdPs (Entra ID, Okta, GitHub, LDAP, and more) and issues standard OIDC JWTs that the OpenDepot server validates locally via JWKS.
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
@@ -348,12 +369,13 @@ helm install opendepot ./chart/opendepot \
   --set global.image.tag=1.0.0
 ```
 
-### Enable the Provider Controller
+### Enable Provider Mirroring
+
+Provider mirroring runs in the IaC controller, which is enabled by default. Set the GPG Secret for `SHA256SUMS` signing:
 
 ```bash
 helm install opendepot ./chart/opendepot \
   -n opendepot-system --create-namespace \
-  --set provider.enabled=true \
   --set server.gpg.secretName=opendepot-gpg
 ```
 

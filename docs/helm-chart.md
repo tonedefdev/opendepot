@@ -168,11 +168,11 @@ For connector configuration details, refer to the [Dex Connector Documentation](
 
 ## Controllers
 
-These values apply to `version`, `module`, `depot`, and `provider`. Replace `<service>` with the controller name:
+These values apply to `version`, `depot`, `agent`, and `oci`. Replace `<service>` with the controller name. The IaC controller uses the same keys under `iac.*`; see [IaC Controller](#iac-controller).
 
 | Value | Type | Description |
 |-------|------|-------------|
-| `<service>.enabled` | bool | Deploy the controller. Default: `true` (`provider`: `false`) |
+| `<service>.enabled` | bool | Deploy the controller. Default: `true` (`oci` and `agent`: `false`) |
 | `<service>.replicaCount` | int | Number of replicas. Default: `1` |
 | `<service>.image.repository` | string | Image repository. Default: `ghcr.io/tonedefdev/opendepot/<service>-controller` |
 | `<service>.image.tag` | string | Overrides `global.image.tag` when set. |
@@ -184,7 +184,28 @@ These values apply to `version`, `module`, `depot`, and `provider`. Replace `<se
 | `<service>.affinity` | map | Affinity rules. Default: `{}` |
 
 !!! note
-    `provider` is disabled by default because provider archives can be several hundred megabytes each. Enable it when you are ready to sync binaries.
+    `oci` is disabled by default. Enable it to mirror, download, and build OCI artifacts. See [OCI Artifacts](guides/oci-artifacts.md).
+
+### IaC Controller
+
+The IaC controller runs the Module and Provider reconcilers in one deployment (`iac-controller`). The `module-controller` and `provider-controller` deployments were removed in 0.13.0. Set `iac.*` values instead of `module.*` and `provider.*`.
+
+Every `iac.*` key is optional. An unset key falls back to the deprecated `module.<key>` or `provider.<key>` value, then to the built-in default. Keep `iac` free of defaults you do not intend to override.
+
+| Value | Type | Description |
+|-------|------|-------------|
+| `iac.enabled` | bool | Deploy the IaC controller. Default: `true` |
+| `iac.replicaCount` | int | Number of replicas. Default: `1` |
+| `iac.zapLogLevel` | string | `--zap-log-level` passed to the controller. Default: `""` |
+| `iac.image.repository` | string | Image repository. Default: `ghcr.io/tonedefdev/opendepot/iac-controller` |
+| `iac.image.tag` | string | Overrides `global.image.tag` when set. Default: `""` |
+| `iac.resources` | map | Requests `100m` CPU, `128Mi` memory, `128Mi` ephemeral storage. Limits `1000m` CPU, `512Mi` memory |
+| `iac.nodeSelector` | map | Node selector. Default: `{}` |
+| `iac.tolerations` | list | Tolerations. Default: `[]` |
+| `iac.affinity` | map | Affinity rules. Default: `{}` |
+
+!!! warning
+    The `module.*` and `provider.*` values still work in 0.13.0, and the chart prints a deprecation warning when they are set. They are removed in 0.14.0. See [Upgrading](upgrading.md#v0130).
 
 The Version controller's init containers have fixed, bounded resources (requests `10m` CPU and `16Mi` memory; limits `100m` CPU and `32Mi` memory). The Version pod also runs a `token-refresh-helper` sidecar that refreshes the projected ServiceAccount token. The main controller does not mount a Kubernetes ServiceAccount token directly.
 
@@ -219,6 +240,48 @@ Assembly Line is disabled by default and requires OpenTofu. Default images do no
 The server root filesystem is read-only. The chart mounts only `assembly.workDir`, as a size-limited `emptyDir`. For production, consider adding `ephemeral-storage` requests and limits under `server.resources` and `version.resources`.
 
 For provider bindings, generated files, authentication, and validation, see [Assembly Line](guides/assembly-line.md).
+
+## OCI Artifacts
+
+OCI support is disabled by default. The `oci` controller reconciles OCIArtifact resources and serves the `/v2/` read endpoints. `oci.allowedRegistries` is the upstream registry allow-list. The chart passes it to the depot, oci, version, and server deployments. An empty list denies every mirror.
+
+| Value | Type | Description |
+|-------|------|-------------|
+| `oci.enabled` | bool | Deploy the OCI controller and enable the `/v2/` read endpoints. Default: `false` |
+| `oci.allowedRegistries` | list | Upstream registry hosts that OCIArtifact mirrors may use. Default: `[]` |
+| `oci.helmRepository.enabled` | bool | Serve the Helm chart repository index. Only takes effect when `oci.enabled` is `true`. Default: `true` |
+| `oci.verify.defaultRequired` | bool | Cluster-wide default for cosign verification when an artifact does not set `required`. Default: `false` |
+| `oci.builds.enabled` | bool | Enable in-cluster rootless BuildKit builds for OCIArtifact `build` sources. Default: `false` |
+
+For the build values (`oci.builds.*`), see [In-Cluster OCI Builds](guides/oci-builds.md). For the mirror, release asset, and verification workflow, see [OCI Artifacts](guides/oci-artifacts.md).
+
+## Helm Chart Repository
+
+When `oci.enabled` and `oci.helmRepository.enabled` are both `true`, the server serves a classic Helm repository index. See [Helm Repository](reference/helm-repository.md) and [Helm Charts](guides/helm.md).
+
+## MCP Servers
+
+MCP server support is disabled by default. To use it, set `mcp.enabled` to `true` and set `version.image.mcpVariant` to `true` so the version controller uses the `-mcp` image.
+
+| Value | Type | Description |
+|-------|------|-------------|
+| `mcp.enabled` | bool | Enable MCPServer reconciliation in the agent controller and the version controller sync. Default: `false` |
+| `mcp.allowedRegistries.npm` | list | npm registry hosts that MCPServer `Npm` sources may use. Default: `["registry.npmjs.org"]` |
+| `mcp.allowedRegistries.pypi` | list | PyPI hosts that MCPServer `PyPI` sources may use. Default: `["pypi.org", "files.pythonhosted.org"]` |
+| `mcp.pypi.defaultPlatforms` | list | Wheel platforms used when a PyPI package does not specify `platforms`. Default: `["manylinux_2_28_x86_64", "manylinux_2_28_aarch64", "macosx_11_0_arm64"]` |
+
+For source types and client configuration, see [MCP Servers](guides/mcp-servers.md).
+
+## Schematics
+
+Schematics are reusable Assembly Line starting points. Two values control them.
+
+| Value | Type | Description |
+|-------|------|-------------|
+| `server.schematicManagement.enabled` | bool | Allow Schematic writes under the Schematic write rule. Set `false` for a read-only catalog. Default: `true` |
+| `schematics.builtin.enabled` | string | Install the built-in Schematics into the release namespace. Empty follows `assembly.enabled`. Default: `""` |
+
+For the write rule and built-in Schematics, see [Schematics](guides/schematics.md).
 
 ## GPG Signing (Providers)
 
@@ -293,7 +356,7 @@ server:
 
 When `prometheusURL` is blank and `monitoring.enabled: true`, the server falls back to `http://<release>-monitoring-prometheus.<release-namespace>.svc.cluster.local:9090`. That address exists only when `monitoring.bundled.enabled: true`.
 
-The bundled stack is disabled by default because the Prometheus Operator requires cluster-wide RBAC. Enable it only if that access is acceptable:
+The bundled stack is disabled by default because the Prometheus Operator requires cluster-wide RBAC. The chart pins it to `kube-prometheus-stack` `89.2.*`. Enable it only if that access is acceptable:
 
 ```yaml
 monitoring:
