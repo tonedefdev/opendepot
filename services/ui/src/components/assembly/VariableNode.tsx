@@ -67,6 +67,7 @@ function VariableNode({ data }: NodeProps<VariableNodeData>) {
 
   return (
     <Box
+      data-tour="variable-node"
       sx={{
         width: NODE_WIDTH,
         borderRadius: 2,

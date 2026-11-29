@@ -48,7 +48,7 @@ function ProviderNode({ data }: NodeProps<ProviderNodeData>) {
   const providerDetailsHref = `/${encodeURIComponent(data.namespace)}/provider/${encodeURIComponent(data.name)}`;
 
   return (
-    <Box sx={{ width: 300, borderRadius: 2, border: "1px solid", borderColor: data.error || data.localNameError || data.aliasError || (data.diagnostics?.length ?? 0) > 0 ? "error.main" : "transparent", bgcolor: "background.paper", boxShadow: 3, overflow: "hidden" }}>
+    <Box data-tour="provider-node" sx={{ width: 300, borderRadius: 2, border: "1px solid", borderColor: data.error || data.localNameError || data.aliasError || (data.diagnostics?.length ?? 0) > 0 ? "error.main" : "transparent", bgcolor: "background.paper", boxShadow: 3, overflow: "hidden" }}>
       <Box sx={{ px: 1, py: 0.75, bgcolor: "action.hover" }}>
         <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
           {hasProviderLogo(data.name) ? (

@@ -36,6 +36,7 @@ export function SaveSchematicButton({ assemblyKind, permissions, getDocument, ge
         color="primary"
         size="small"
         startIcon={<SaveIcon />}
+        data-tour="save-schematic"
         onClick={() => {
           setDocument(getDocument());
           setTutorial(getTutorial ? getTutorial() : false);

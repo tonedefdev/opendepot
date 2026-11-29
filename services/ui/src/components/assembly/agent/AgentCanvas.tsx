@@ -37,6 +37,8 @@ import {
 import { validateAgentDocument } from "./validate";
 
 const PALETTE_WIDTH = 240;
+/** Dispatched by the guided tour after it writes an agent tutorial draft to storage. */
+export const TOUR_RELOAD_AGENT_EVENT = "opendepot:assembly:tour-reload-agent";
 
 const LINK_TARGET_KIND: Record<AgentLinkType, AgentNodeKind> = {
   uses: "skill",
@@ -109,6 +111,15 @@ export default function AgentCanvas({ agents, skills, mcpServers }: AgentCanvasP
   React.useEffect(() => {
     setDoc(loadAgentDocument());
     setLoaded(true);
+  }, []);
+
+  // The guided tour writes an agent tutorial draft to storage and asks the
+  // canvas to reload it. Re-reading here keeps the autosave effect from
+  // writing stale in-memory state back over the tour draft.
+  React.useEffect(() => {
+    const reloadFromStorage = () => setDoc(loadAgentDocument());
+    window.addEventListener(TOUR_RELOAD_AGENT_EVENT, reloadFromStorage);
+    return () => window.removeEventListener(TOUR_RELOAD_AGENT_EVENT, reloadFromStorage);
   }, []);
 
   React.useEffect(() => {
@@ -237,7 +248,7 @@ export default function AgentCanvas({ agents, skills, mcpServers }: AgentCanvasP
 
   return (
     <Stack direction={{ xs: "column", md: "row" }} spacing={2} sx={{ p: 2, height: "100%", minHeight: 0, width: "100%" }} data-testid="agent-canvas">
-      <Stack spacing={1} sx={{ width: { xs: "100%", md: PALETTE_WIDTH }, flexShrink: 0, overflow: "auto" }} data-testid="agent-palette">
+      <Stack spacing={1} sx={{ width: { xs: "100%", md: PALETTE_WIDTH }, flexShrink: 0, overflow: "auto" }} data-testid="agent-palette" data-tour="agent-palette">
         <Typography variant="overline" color="text.secondary">
           Palette
         </Typography>
@@ -296,6 +307,7 @@ export default function AgentCanvas({ agents, skills, mcpServers }: AgentCanvasP
               <Box
                 key={item.id}
                 data-testid={`agent-node-${item.id}`}
+                data-tour={item.node.kind === "skill" ? "agent-skill" : item.node.kind === "mcpServer" ? "agent-mcp" : item.node.entry ? "agent-entry" : undefined}
                 sx={{
                   position: "absolute",
                   left: item.x,
@@ -326,6 +338,7 @@ export default function AgentCanvas({ agents, skills, mcpServers }: AgentCanvasP
                       variant={item.node.entry ? "filled" : "outlined"}
                       onClick={() => toggleEntry(item.node.id)}
                       data-testid={`agent-entry-${item.node.id}`}
+                      data-tour={item.node.entry ? "agent-entry-chip" : undefined}
                     />
                   )}
                   {item.node.placeholder && <Chip size="small" color="warning" label="Placeholder" />}
@@ -385,6 +398,15 @@ export default function AgentCanvas({ agents, skills, mcpServers }: AgentCanvasP
                 variant={selectedLinkId === link.id ? "filled" : "outlined"}
                 onClick={() => setSelectedLinkId(link.id)}
                 data-testid={`agent-link-${link.id}`}
+                data-tour={
+                  link.type === "retry"
+                    ? "agent-retry"
+                    : link.type === "delegates" && link.group
+                      ? "agent-parallel"
+                      : link.type === "delegates"
+                        ? "agent-subagent"
+                        : undefined
+                }
                 sx={{ flex: 1, justifyContent: "flex-start" }}
               />
               {link.decision && <Chip size="small" label={link.decision.decidedBy} />}
@@ -464,10 +486,10 @@ export default function AgentCanvas({ agents, skills, mcpServers }: AgentCanvasP
 
         <Stack spacing={1}>
           <Stack direction="row" spacing={1}>
-            <Button variant="outlined" startIcon={<AutoAwesome />} onClick={askJev} disabled={jevBusy || doc.links.length === 0} data-testid="agent-ask-jev">
+            <Button variant="outlined" startIcon={<AutoAwesome />} onClick={askJev} disabled={jevBusy || doc.links.length === 0} data-testid="agent-ask-jev" data-tour="agent-ask-jev">
               {jevBusy ? "Asking Jev…" : "Ask Jev"}
             </Button>
-            <Button variant="contained" startIcon={<Download />} onClick={() => setExportOpen(true)} disabled={hasPlaceholder || doc.nodes.length === 0} data-testid="agent-export-open">
+            <Button variant="contained" startIcon={<Download />} onClick={() => setExportOpen(true)} disabled={hasPlaceholder || doc.nodes.length === 0} data-testid="agent-export-open" data-tour="agent-export">
               Export
             </Button>
           </Stack>
@@ -481,7 +503,7 @@ export default function AgentCanvas({ agents, skills, mcpServers }: AgentCanvasP
           />
         </Stack>
 
-        <Stack spacing={1}>
+        <Stack spacing={1} data-tour="agent-validation">
           <Typography variant="overline" color="text.secondary">
             Validation
           </Typography>
