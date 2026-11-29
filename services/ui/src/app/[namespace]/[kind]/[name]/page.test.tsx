@@ -246,6 +246,15 @@ describe("ResourceDetailPage", () => {
         "https://github.com/acme/other",
       );
     });
+
+    it("renders no repository link for a javascript: repo URL", async () => {
+      vi.mocked(getResourceDetail).mockResolvedValue(baseDetail({ repoUrl: "javascript:alert(1)" }));
+
+      const { container } = await renderPage("module");
+
+      expect(screen.queryByRole("link", { name: "Open source repository" })).toBeNull();
+      expect(container.querySelector("a[href^='javascript:']")).toBeNull();
+    });
   });
 
   describe("module and provider variants", () => {

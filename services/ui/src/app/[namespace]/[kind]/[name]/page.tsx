@@ -59,6 +59,20 @@ interface PageProps {
   }>;
 }
 
+// isSafeHttpsUrl returns the normalized URL only when it parses as an absolute https: URL. Anything else (javascript:, data:, http:, malformed) returns null so no link is rendered.
+function isSafeHttpsUrl(raw?: string): string | null {
+  if (!raw) {
+    return null;
+  }
+
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "https:" ? parsed.href : null;
+  } catch {
+    return null;
+  }
+}
+
 function compareVersionDesc(a: string, b: string): number {
   const normalize = (v: string) => v.replace(/^v/i, "");
   const tokenize = (v: string) =>
@@ -160,6 +174,7 @@ export default async function ResourceDetailPage({ params }: PageProps) {
   const rawBase = process.env.NEXT_PUBLIC_BASE_URL ?? "";
   const registryHost = rawBase ? new URL(rawBase).host : "your-opendepot-host";
   const registryBaseUrl = rawBase || "https://your-opendepot-host";
+  const safeRepoUrl = isSafeHttpsUrl(detail.repoUrl || detail.sourceRepository);
 
   return (
     <Container maxWidth="xl" sx={{ py: 4, px: { xs: 2, md: 4 } }}>
@@ -208,12 +223,12 @@ export default async function ResourceDetailPage({ params }: PageProps) {
           </Box>
         </Box>
 
-        {(detail.repoUrl || detail.sourceRepository) && (
+        {safeRepoUrl && (
           <Box flexShrink={0}>
             <Tooltip title="Open source repository" placement="top">
               <IconButton
                 component="a"
-                href={detail.repoUrl || detail.sourceRepository}
+                href={safeRepoUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 aria-label="Open source repository"
