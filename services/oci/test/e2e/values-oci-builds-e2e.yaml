@@ -1,0 +1,9 @@
+# Helm values for the oci-builds e2e suite. Layered on top of the base OCI install by oci_build_e2e_test.go.
+oci:
+  enabled: true
+  builds:
+    enabled: true
+    namespace: opendepot-builds
+    createNamespace: true
+    allowedRepoOwners:
+      - opendepot-e2e
