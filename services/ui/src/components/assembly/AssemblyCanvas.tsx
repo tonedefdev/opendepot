@@ -37,6 +37,8 @@ import { exportAssembly, getProviderSchema } from "@/lib/api";
 import { TOGGLE_NODE_MAP_EVENT } from "@/components/MobileMapButton";
 import { isValidInstanceName, literalValidationError, renderTypeCompact, typesRoughlyCompatible } from "@/lib/ctyType";
 import ModuleNode, { type ModuleNodeData } from "./ModuleNode";
+import AgentCanvas from "./agent/AgentCanvas";
+import { ASSEMBLY_KIND_EVENT, type AssemblyCanvasKind, isAssemblyCanvasKind, loadAssemblyKind } from "./agent/storage";
 import VariableNode, { type VariableNodeData } from "./VariableNode";
 import ProviderNode, { type ProviderNodeData } from "./ProviderNode";
 import { emptyProviderConfiguration, providerConfigurationForSchema } from "./ProviderConfigurationEditor";
@@ -71,6 +73,9 @@ const nodeTypes: NodeTypes = { module: ModuleNode, variable: VariableNode, provi
 interface Props {
   modules: BrowseResource[];
   providers: BrowseResource[];
+  agents?: BrowseResource[];
+  skills?: BrowseResource[];
+  mcpServers?: BrowseResource[];
 }
 
 export function assemblyResourceMatchesQuery(
@@ -1615,6 +1620,22 @@ function AssemblyCanvasInner({ modules, providers }: Props) {
 }
 
 export default function AssemblyCanvas(props: Props) {
+  const [kind, setKind] = useState<AssemblyCanvasKind>("tofu");
+
+  useEffect(() => {
+    setKind(loadAssemblyKind());
+    const onKindChange = (event: Event) => {
+      const next = (event as CustomEvent<AssemblyCanvasKind>).detail;
+      if (isAssemblyCanvasKind(next)) setKind(next);
+    };
+    window.addEventListener(ASSEMBLY_KIND_EVENT, onKindChange);
+    return () => window.removeEventListener(ASSEMBLY_KIND_EVENT, onKindChange);
+  }, []);
+
+  if (kind === "agent") {
+    return <AgentCanvas agents={props.agents ?? []} skills={props.skills ?? []} mcpServers={props.mcpServers ?? []} />;
+  }
+
   return (
     <ReactFlowProvider>
       <AssemblyCanvasInner {...props} />
