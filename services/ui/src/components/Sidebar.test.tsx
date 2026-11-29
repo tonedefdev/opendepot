@@ -166,6 +166,9 @@ describe("Sidebar registry navigation", () => {
     expect(screen.getByRole("link", { name: "Skills" }).getAttribute("href")).toBe("/?kind=skill");
     expect(screen.getByRole("link", { name: "Modules" }).getAttribute("href")).toBe("/?kind=module");
     expect(screen.getByRole("link", { name: "Providers" }).getAttribute("href")).toBe("/?kind=provider");
+    expect(screen.getByRole("link", { name: "OCI artifacts" }).getAttribute("href")).toBe("/?kind=ociartifact");
+    expect(screen.getByRole("link", { name: "MCP servers" }).getAttribute("href")).toBe("/?kind=mcpserver");
+    expect(screen.getByRole("link", { name: "Schematics" }).getAttribute("href")).toBe("/assembly/schematics");
   });
 
   it("highlights the active kind child and not Registry", () => {

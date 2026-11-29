@@ -2,10 +2,12 @@ import * as React from "react";
 import Box from "@mui/material/Box";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
+import Chip from "@mui/material/Chip";
 import ErrorIcon from "@mui/icons-material/Error";
 import WarningAmberIcon from "@mui/icons-material/WarningAmber";
 import ProviderLogo from "./ProviderLogo";
 import { DepotKindIcon, isDepotKind } from "./DepotKindIcon";
+import { metaChipSx, monoMetaChipSx, statusChipSx } from "./chipStyles";
 import { kindColor } from "@/lib/kindColors";
 import type { BrowseResource } from "@/lib/api";
 
@@ -16,6 +18,89 @@ export function displayVersion(v: string): string {
 
 export function isAgentKind(kind: string): boolean {
   return kind === "skill" || kind === "agent";
+}
+
+export function isOCIArtifactKind(kind: string): boolean {
+  return kind === "ociartifact";
+}
+
+export function isMCPServerKind(kind: string): boolean {
+  return kind === "mcpserver";
+}
+
+// Kind names that the registry spells with internal capitals. Other kinds render as their lowercase key.
+const KIND_DISPLAY_NAMES: Record<string, string> = {
+  ociartifact: "OCIArtifact",
+  mcpserver: "MCPServer",
+};
+
+export function kindDisplayName(kind: string): string {
+  return KIND_DISPLAY_NAMES[kind] ?? kind;
+}
+
+// runnableLabel returns the runnable indicator for an mcpserver. Only Source packages are shown as not runnable,
+// because the other packaging types always ship a runnable entrypoint.
+export function runnableLabel(resource: BrowseResource): string | null {
+  if (resource.runnable) return "Runnable";
+  return resource.sourceType === "Source" ? "Not runnable" : null;
+}
+
+export function ArtifactTypeChip({ artifactType }: { artifactType: string }) {
+  return <Chip size="small" label={artifactType} variant="outlined" sx={metaChipSx} data-testid="artifact-type-chip" />;
+}
+
+export function MCPSourceChip({ sourceType }: { sourceType: string }) {
+  return <Chip size="small" label={sourceType} variant="outlined" sx={metaChipSx} data-testid="mcp-source-chip" />;
+}
+
+export function MCPTransportChip({ transport }: { transport: string }) {
+  return <Chip size="small" label={transport} variant="outlined" sx={monoMetaChipSx} data-testid="mcp-transport-chip" />;
+}
+
+export function MCPRunnableChip({ resource }: { resource: BrowseResource }) {
+  const label = runnableLabel(resource);
+  if (!label) return null;
+  return (
+    <Chip
+      size="small"
+      variant="outlined"
+      label={label}
+      sx={statusChipSx(resource.runnable ? "success" : "warning")}
+      data-testid="mcp-runnable-chip"
+    />
+  );
+}
+
+// RegistryUsageChips shows the packaging facts for ociartifact and mcpserver rows. Other kinds render nothing.
+export function RegistryUsageChips({ resource }: { resource: BrowseResource }) {
+  if (isOCIArtifactKind(resource.kind)) {
+    return resource.artifactType ? <ArtifactTypeChip artifactType={resource.artifactType} /> : null;
+  }
+  if (isMCPServerKind(resource.kind)) {
+    return (
+      <>
+        {resource.sourceType && <MCPSourceChip sourceType={resource.sourceType} />}
+        {resource.transport && <MCPTransportChip transport={resource.transport} />}
+        <MCPRunnableChip resource={resource} />
+      </>
+    );
+  }
+  return null;
+}
+
+// LabelValue is the label and monospace value pair used across detail sections.
+export function LabelValue({ label, value }: { label: string; value?: React.ReactNode }) {
+  if (!value && value !== 0) return null;
+  return (
+    <Box display="flex" gap={1} mb={0.75} alignItems="baseline">
+      <Typography variant="body2" sx={{ color: "text.secondary", minWidth: 170, flexShrink: 0, fontSize: "0.8125rem" }}>
+        {label}
+      </Typography>
+      <Typography variant="body2" sx={{ fontFamily: "var(--od-font-mono)", fontSize: "0.8125rem", wordBreak: "break-all" }}>
+        {value}
+      </Typography>
+    </Box>
+  );
 }
 
 interface ResourceSync {
@@ -75,8 +160,17 @@ export function SyncStatus({ resource, testId }: { resource: BrowseResource; tes
 }
 
 // Kind is plain text with its icon. Modules and providers also show the cloud they target, unless the
-// caller already shows that logo next to the name.
-export function KindLabel({ resource, showLogo = true }: { resource: BrowseResource; showLogo?: boolean }) {
+// caller already shows that logo next to the name. Registry kinds add their packaging chips after the name
+// unless the caller renders them elsewhere (showUsageChips={false}).
+export function KindLabel({
+  resource,
+  showLogo = true,
+  showUsageChips = true,
+}: {
+  resource: BrowseResource;
+  showLogo?: boolean;
+  showUsageChips?: boolean;
+}) {
   const logo = showLogo ? (resource.kind === "provider" ? resource.name : resource.provider) : "";
 
   return (
@@ -85,13 +179,14 @@ export function KindLabel({ resource, showLogo = true }: { resource: BrowseResou
         <DepotKindIcon kind={resource.kind} sx={{ fontSize: 16, color: kindColor(resource.kind), flexShrink: 0 }} />
       )}
       <Typography variant="body2" noWrap sx={{ textTransform: "capitalize" }}>
-        {resource.kind}
+        {kindDisplayName(resource.kind)}
       </Typography>
       {logo && (
         <Box sx={{ position: "relative", zIndex: 1, display: "flex" }}>
           <ProviderLogo provider={logo} size={18} />
         </Box>
       )}
+      {showUsageChips && <RegistryUsageChips resource={resource} />}
     </Box>
   );
 }

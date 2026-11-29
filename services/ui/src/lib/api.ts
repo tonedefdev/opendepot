@@ -19,6 +19,38 @@ export interface BrowseScanCounts {
   exempted: number;
 }
 
+export interface HelmChartDependency {
+  name: string;
+  version: string;
+  repository?: string;
+}
+
+export interface HelmChartMetadata {
+  name: string;
+  version: string;
+  appVersion?: string;
+  description?: string;
+  kubeVersion?: string;
+  deprecated?: boolean;
+  keywords?: string[];
+  dependencies?: HelmChartDependency[];
+}
+
+// SourceScan is the Trivy result recorded for an OCI artifact or MCP server package.
+export interface SourceScan {
+  scannedAt: string;
+  findings: SecurityFinding[];
+}
+
+// artifactType is one of Helm, Image, or Generic for ociartifact rows.
+export type OCIArtifactType = "Helm" | "Image" | "Generic";
+
+// sourceType is the packaging an mcpserver row was published from.
+export type MCPSourceType = "Image" | "Npm" | "PyPI" | "Source";
+
+// transport is the MCP wire transport the server speaks.
+export type MCPTransport = "stdio" | "streamable-http";
+
 export interface BrowseResource {
   kind: string;
   namespace: string;
@@ -45,6 +77,28 @@ export interface BrowseResource {
   jevRiskLevel?: JevRiskLevel;
   blocked?: boolean;
   blockReasons?: string[];
+  /** ociartifact only. */
+  artifactType?: OCIArtifactType;
+  /** ociartifact only. Content digest, e.g. sha256:… */
+  digest?: string;
+  /** ociartifact and mcpserver PyPI rows. Omitted when no platforms were published. */
+  artifactPlatforms?: string[];
+  /** ociartifact only. Undefined means signature verification did not run. */
+  signatureVerified?: boolean;
+  /** ociartifact only. True when a tag no longer points at the digest it was published with. */
+  tagDrift?: boolean;
+  /** ociartifact Helm rows only. */
+  helmChart?: HelmChartMetadata;
+  /** ociartifact only. */
+  ociScan?: SourceScan;
+  /** mcpserver only. */
+  sourceType?: MCPSourceType;
+  /** mcpserver only. */
+  transport?: MCPTransport;
+  /** mcpserver only. Omitted (false) for Source packages that are not runnable. */
+  runnable?: boolean;
+  /** mcpserver only. Digest of the published package. */
+  packageDigest?: string;
 }
 
 export interface BrowseResourceList {
