@@ -12,7 +12,7 @@ export default function AssemblyLoading() {
       <PageHeader
         icon={<PrecisionManufacturingIcon fontSize="small" />}
         title="Assembly Line"
-        description="Compose modules visually by wiring outputs to inputs."
+        description="Compose modules and agents visually by wiring them together."
       />
       <Box sx={{ flex: 1, minHeight: 0, display: "flex" }}>
         <Box

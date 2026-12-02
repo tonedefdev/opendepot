@@ -6,14 +6,14 @@ For the Tofu Assembly Line, see [Assembly Line](assembly-line.md). For saving an
 
 ## Link types
 
-Each link connects two agents. The link type sets how the work moves.
+Each link starts at an agent. The link type sets what the target is and how the work moves.
 
-| Link | Meaning |
-|------|---------|
-| `uses` | The source agent uses a skill, MCP server, or other resource. |
-| `calls` | The source agent calls the target agent and waits for its result. |
-| `delegates` | The source agent hands a task to the target agent. |
-| `retry` | The source agent reruns a target ancestor until an exit condition is met. |
+| Link | Target | Meaning |
+|------|--------|---------|
+| `uses` | Skill | The source agent loads the skill's instructions. |
+| `calls` | MCP server | The source agent can call tools on the MCP server. An optional tool allow-list limits which tools. |
+| `delegates` | Agent | The source agent hands a task to the target agent. |
+| `retry` | Agent | The source agent reruns a target ancestor until an exit condition is met. |
 
 A `delegates` link has a mode and a context.
 
@@ -23,6 +23,21 @@ A `delegates` link has a mode and a context.
 | `context` | `task-only`, `summary`, `full-transcript`, `outputs` | What the target receives from the source. `full-transcript` sends the whole conversation. |
 
 A `retry` link has `maxIterations` from 1 to 10 and an `until` exit condition of up to 512 characters. The target must be an ancestor of the source.
+
+## Build a graph in the UI
+
+Open **Assembly Line** and select **Agent** in the header. The Agent canvas works like the Tofu canvas.
+
+1. Find a resource in the palette on the left. The palette has an **Agents**, a **Skills**, and an **MCP servers** section, and the search box filters all three.
+2. Drag the resource onto the canvas, or click it to place it in the next open spot. The first agent you add becomes the entry agent. To change the entry, select **Set as entry** on another agent.
+3. To link two nodes, drag from the handle on the right edge of an agent onto another node. The target sets the link type: a skill gets a `uses` link, an MCP server gets a `calls` link, and an agent gets a `delegates` link.
+4. Select a link label to edit the link in the inspector. A link between two agents can switch between **Delegates** and **Retry**. A retry link loops under the graph and shows its `maxIterations`, for example `retry ×3`.
+
+Pan by dragging the canvas, and zoom with the scroll wheel or the controls in the lower left. The minimap in the lower right shows the whole graph. **Tidy layout** arranges the graph from left to right, starting at the entry agent. Press Backspace or Delete to remove the selected node or link.
+
+The button at the top of the canvas shows the validation result. Select it to list each problem, and select a problem to jump to the node or link it names. **Ask Jev** asks for advice on every `delegates` and `retry` link. It is available after you add one of those links.
+
+The canvas is saved in your browser. Use **Save as Schematic** to share it, and **Export** to download it.
 
 ## Graph limits
 

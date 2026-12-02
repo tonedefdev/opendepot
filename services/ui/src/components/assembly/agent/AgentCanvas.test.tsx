@@ -1,15 +1,85 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ThemeProvider } from "@mui/material/styles";
 import * as React from "react";
+import type { Connection } from "reactflow";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BrowseResource } from "@/lib/api";
 import theme from "@/theme";
-import AgentCanvas from "./AgentCanvas";
+import AgentCanvas, { TOUR_RELOAD_AGENT_EVENT } from "./AgentCanvas";
 import { adviseAgentAssembly, exportAgentAssembly } from "./api";
 import { AGENT_STORAGE_KEY } from "./storage";
 import { EMPTY_AGENT_DOCUMENT, type AgentDocument } from "./types";
+
+interface FlowProps {
+  onConnect?: (connection: Connection) => void;
+  isValidConnection?: (connection: Connection) => boolean;
+}
+
+const flow = vi.hoisted(() => ({ props: {} as FlowProps }));
+
+// Minimal stand-in for React Flow. It renders every node and edge through the nodeTypes and edgeTypes maps it
+// receives, so the real AgentNode and AgentLinkEdge components run without a measured DOM.
+vi.mock("reactflow", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("reactflow")>();
+  const { createElement, Fragment } = await import("react");
+
+  type StubItem = { id: string; type: string; data: unknown; selected?: boolean };
+  type StubTypes = Record<string, (props: Record<string, unknown>) => React.ReactElement | null>;
+  type StubProps = FlowProps & {
+    nodes: StubItem[];
+    edges: StubItem[];
+    nodeTypes: StubTypes;
+    edgeTypes: StubTypes;
+    children?: React.ReactNode;
+  };
+
+  return {
+    ...actual,
+    default: (props: StubProps) => {
+      flow.props = props;
+      return createElement(
+        "div",
+        { "data-testid": "reactflow" },
+        ...props.nodes.map((node) =>
+          createElement(props.nodeTypes[node.type], { key: node.id, id: node.id, data: node.data, selected: node.selected }),
+        ),
+        ...props.edges.map((edge) =>
+          createElement(props.edgeTypes[edge.type], {
+            key: edge.id,
+            id: edge.id,
+            data: edge.data,
+            selected: edge.selected,
+            sourceX: 0,
+            sourceY: 0,
+            targetX: 100,
+            targetY: 0,
+            sourcePosition: "right",
+            targetPosition: "left",
+          }),
+        ),
+        props.children,
+      );
+    },
+    ReactFlowProvider: ({ children }: { children: React.ReactNode }) => createElement(Fragment, null, children),
+    Background: () => null,
+    Controls: () => null,
+    MiniMap: () => null,
+    Handle: () => null,
+    BaseEdge: () => null,
+    Panel: ({ children }: { children: React.ReactNode }) => createElement(Fragment, null, children),
+    EdgeLabelRenderer: ({ children }: { children: React.ReactNode }) => createElement(Fragment, null, children),
+    useNodesInitialized: () => false,
+    useReactFlow: () => ({
+      screenToFlowPosition: ({ x, y }: { x: number; y: number }) => ({ x, y }),
+      fitView: () => true,
+      getNode: () => undefined,
+      setCenter: () => undefined,
+      getZoom: () => 1,
+    }),
+  };
+});
 
 vi.mock("./api", () => ({
   adviseAgentAssembly: vi.fn(),
@@ -31,7 +101,8 @@ function resource(kind: string, name: string): BrowseResource {
     upstreamRegistry: "",
     platforms: [],
     scanCounts: null,
-  } as unknown as BrowseResource;
+    lastScanned: "",
+  };
 }
 
 const agents = [resource("agent", "planner"), resource("agent", "worker")];
@@ -79,6 +150,15 @@ function seedDraft(doc: AgentDocument) {
   window.localStorage.setItem(AGENT_STORAGE_KEY, JSON.stringify(doc));
 }
 
+function saved() {
+  return JSON.parse(window.localStorage.getItem(AGENT_STORAGE_KEY) ?? "{}");
+}
+
+function connect(source: string, target: string) {
+  const connection: Connection = { source, target, sourceHandle: "out", targetHandle: "in" };
+  act(() => flow.props.onConnect?.(connection));
+}
+
 describe("AgentCanvas", () => {
   beforeEach(() => {
     stubStorage();
@@ -91,65 +171,80 @@ describe("AgentCanvas", () => {
     window.localStorage.clear();
   });
 
-  it("shows an empty state and disables export until a node is added", () => {
+  it("shows an empty state and disables export and Ask Jev until the graph has something to act on", () => {
     renderCanvas();
-    expect(screen.getByText(/Add an agent from the palette/)).toBeTruthy();
+    expect(screen.getByText(/Drag an agent from the left/)).toBeTruthy();
     expect(screen.getByTestId("agent-export-open").hasAttribute("disabled")).toBe(true);
     expect(screen.getByTestId("agent-ask-jev").hasAttribute("disabled")).toBe(true);
   });
 
-  it("shows a palette empty state when no resources are visible", () => {
+  it("splits the palette into agents, skills, and MCP servers and filters it by search", () => {
+    renderCanvas();
+    expect(within(screen.getByRole("region", { name: "Agents" })).getAllByRole("button", { name: /^Add / })).toHaveLength(2);
+    expect(within(screen.getByRole("region", { name: "Skills" })).getByRole("button", { name: "Add acme/lint" })).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "MCP servers" })).getByRole("button", { name: "Add acme/github" })).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("Search agents, skills, and MCP servers"), { target: { value: "work" } });
+    expect(screen.getByRole("button", { name: "Add acme/worker" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Add acme/planner" })).toBeNull();
+    expect(screen.getByText("No skills match.")).toBeTruthy();
+  });
+
+  it("shows palette empty states when no resources are visible", () => {
     renderCanvas({ agents: [], skills: [], mcpServers: [] });
-    expect(screen.getByText("No visible agents, skills, or MCP servers.")).toBeTruthy();
+    expect(screen.getByText("No agents found.")).toBeTruthy();
+    expect(screen.getByText("No skills found.")).toBeTruthy();
+    expect(screen.getByText("No MCP servers found.")).toBeTruthy();
   });
 
-  it("adds palette resources as nodes and makes the first agent the entry", () => {
+  it("adds palette resources as nodes, makes the first agent the entry, and saves positions beside the draft", () => {
     renderCanvas();
-    fireEvent.click(screen.getByRole("button", { name: "acme/planner" }));
-    fireEvent.click(screen.getByRole("button", { name: "acme/worker" }));
-    fireEvent.click(screen.getByRole("button", { name: "acme/lint" }));
-    fireEvent.click(screen.getByRole("button", { name: "acme/github" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add acme/planner" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add acme/lint" }));
 
-    expect(screen.getByTestId("agent-node-agent-1")).toBeTruthy();
     expect(screen.getByTestId("agent-entry-agent-1").textContent).toBe("Entry");
-    // Unlinked nodes are not placed in the tree until they are reachable from the entry.
-    expect(screen.getByText("Not reachable from the entry agent: agent-2, skill-1, mcp-1")).toBeTruthy();
-    expect(window.localStorage.getItem(AGENT_STORAGE_KEY)).not.toBeNull();
+    expect(within(screen.getByTestId("agent-node-skill-1")).getByText("Not linked to the entry agent.")).toBeTruthy();
+    const draft = saved();
+    expect(draft.nodes.map((node: { id: string }) => node.id)).toEqual(["agent-1", "skill-1"]);
+    expect(Object.keys(draft.layout)).toEqual(["agent-1", "skill-1"]);
+    expect(draft.nodes[0]).not.toHaveProperty("position");
   });
 
-  it("moves the entry badge to another agent that is linked to the tree", () => {
-    seedDraft(seeded);
+  it("creates a link from a canvas connection, typed by the target kind", () => {
+    seedDraft({ ...seeded, links: [] });
     renderCanvas();
-    fireEvent.click(screen.getByTestId("agent-entry-agent-2"));
-    expect(screen.getByTestId("agent-entry-agent-2").textContent).toBe("Entry");
-    expect(screen.getByText(/Not reachable from the entry agent: agent-1/)).toBeTruthy();
+
+    connect("agent-1", "skill-1");
+    expect(saved().links[0]).toMatchObject({ from: "agent-1", to: "skill-1", type: "uses" });
+    // Uses links have nothing to configure, so the inspector stays closed.
+    expect(screen.queryByTestId("agent-inspector")).toBeNull();
+
+    connect("agent-1", "agent-2");
+    expect(saved().links[1]).toMatchObject({ type: "delegates", mode: "subagent", context: "task-only" });
+    expect(screen.getByTestId("agent-link-editor")).toBeTruthy();
   });
 
-  it("clears the entry when the entry agent is toggled off", () => {
+  it("rejects connections from leaf nodes, to the same node, and duplicates", () => {
     seedDraft(seeded);
     renderCanvas();
-    fireEvent.click(screen.getByTestId("agent-entry-agent-1"));
-    expect(screen.queryByTestId("agent-entry-agent-1")).toBeNull();
-    expect(screen.getByText(/Not reachable from the entry agent: agent-1, agent-2, skill-1, mcp-1/)).toBeTruthy();
+    const valid = (source: string, target: string) =>
+      flow.props.isValidConnection?.({ source, target, sourceHandle: "out", targetHandle: "in" });
+    expect(valid("skill-1", "agent-1")).toBe(false);
+    expect(valid("agent-1", "agent-1")).toBe(false);
+    expect(valid("agent-1", "skill-1")).toBe(false);
+    expect(valid("agent-2", "skill-1")).toBe(true);
   });
 
-  it("renders the tree with primary, dashed, and retry edges", () => {
+  it("opens a link from its edge label and keeps separators while the tool allow-list is typed", () => {
     seedDraft(seeded);
     renderCanvas();
-    expect(screen.getByTestId("agent-tree")).toBeTruthy();
-    expect(screen.getAllByTestId("agent-edge-primary").length).toBeGreaterThan(0);
-    expect(screen.getByTestId("agent-edge-retry")).toBeTruthy();
-  });
-
-  it("selects a link and edits its tool allow-list", () => {
-    seedDraft(seeded);
-    renderCanvas();
+    expect(screen.getByTestId("agent-link-link-2").textContent).toBe("calls · 1 tool");
     fireEvent.click(screen.getByTestId("agent-link-link-2"));
-    const editor = screen.getByTestId("agent-link-editor");
-    const tools = within(editor).getByTestId("agent-link-tools") as HTMLInputElement;
+    const tools = within(screen.getByTestId("agent-link-editor")).getByTestId("agent-link-tools") as HTMLInputElement;
     expect(tools.value).toBe("read");
-    fireEvent.change(tools, { target: { value: "read, write, ," } });
-    expect(JSON.parse(window.localStorage.getItem(AGENT_STORAGE_KEY) ?? "{}").links[1].tools).toEqual(["read", "write"]);
+    fireEvent.change(tools, { target: { value: "read, write, " } });
+    expect(tools.value).toBe("read, write, ");
+    expect(saved().links[1].tools).toEqual(["read", "write"]);
   });
 
   it("edits delegate mode, context, outputs, and parallel group", () => {
@@ -158,22 +253,17 @@ describe("AgentCanvas", () => {
     fireEvent.click(screen.getByTestId("agent-link-link-1"));
     const editor = screen.getByTestId("agent-link-editor");
 
-    fireEvent.mouseDown(within(editor).getByRole("combobox", { name: "Mode" }));
-    fireEvent.click(screen.getByRole("option", { name: "parallel" }));
-
+    fireEvent.click(within(editor).getByRole("button", { name: "parallel" }));
     fireEvent.mouseDown(within(editor).getByRole("combobox", { name: "Context" }));
     fireEvent.click(screen.getByRole("option", { name: "outputs" }));
+    fireEvent.change(within(editor).getByTestId("agent-link-outputs"), { target: { value: "report, diff" } });
+    fireEvent.change(within(editor).getByTestId("agent-link-group"), { target: { value: " review " } });
 
-    const outputs = within(editor).getByTestId("agent-link-outputs") as HTMLInputElement;
-    fireEvent.change(outputs, { target: { value: "report, diff" } });
-
-    fireEvent.change(within(editor).getByLabelText("Parallel group"), { target: { value: " review " } });
-
-    const saved = JSON.parse(window.localStorage.getItem(AGENT_STORAGE_KEY) ?? "{}");
-    expect(saved.links[0]).toMatchObject({ mode: "parallel", context: "outputs", outputs: ["report", "diff"], group: "review" });
+    expect(saved().links[0]).toMatchObject({ mode: "parallel", context: "outputs", outputs: ["report", "diff"], group: "review" });
+    expect(screen.getByTestId("agent-link-link-1").textContent).toBe("parallel · outputs · review");
   });
 
-  it("clears the parallel group when it is emptied and drops outputs when context changes away", () => {
+  it("drops outputs when the context changes away from outputs", () => {
     seedDraft({
       ...seeded,
       links: [{ id: "link-1", from: "agent-1", to: "agent-2", type: "delegates", mode: "parallel", context: "outputs", outputs: ["x"], group: "g" }],
@@ -181,72 +271,77 @@ describe("AgentCanvas", () => {
     renderCanvas();
     fireEvent.click(screen.getByTestId("agent-link-link-1"));
     const editor = screen.getByTestId("agent-link-editor");
-    fireEvent.change(within(editor).getByLabelText("Parallel group"), { target: { value: "  " } });
+    fireEvent.change(within(editor).getByTestId("agent-link-group"), { target: { value: "  " } });
     fireEvent.mouseDown(within(editor).getByRole("combobox", { name: "Context" }));
     fireEvent.click(screen.getByRole("option", { name: "summary" }));
-    const saved = JSON.parse(window.localStorage.getItem(AGENT_STORAGE_KEY) ?? "{}");
-    expect(saved.links[0].group).toBeUndefined();
-    expect(saved.links[0].context).toBe("summary");
-    expect(saved.links[0].outputs).toBeUndefined();
+    expect(saved().links[0].group).toBeUndefined();
+    expect(saved().links[0].context).toBe("summary");
+    expect(saved().links[0].outputs).toBeUndefined();
   });
 
-  it("edits retry iterations and until", () => {
+  it("switches an agent link between delegates and retry and edits the retry bounds", () => {
     seedDraft(seeded);
     renderCanvas();
-    fireEvent.click(screen.getByTestId("agent-link-link-4"));
+    fireEvent.click(screen.getByTestId("agent-link-link-1"));
+    fireEvent.click(within(screen.getByTestId("agent-link-type")).getByRole("button", { name: "Retry" }));
+    expect(saved().links[0]).toEqual({ id: "link-1", from: "agent-1", to: "agent-2", type: "retry", maxIterations: 1, until: "" });
+
     const editor = screen.getByTestId("agent-link-editor");
     fireEvent.change(within(editor).getByTestId("agent-link-iterations"), { target: { value: "5" } });
     fireEvent.change(within(editor).getByTestId("agent-link-until"), { target: { value: "tests pass" } });
-    const saved = JSON.parse(window.localStorage.getItem(AGENT_STORAGE_KEY) ?? "{}");
-    expect(saved.links[3]).toMatchObject({ maxIterations: 5, until: "tests pass" });
+    expect(saved().links[0]).toMatchObject({ maxIterations: 5, until: "tests pass" });
+    expect(screen.getByTestId("agent-link-link-1").textContent).toBe("retry ×5");
   });
 
-  it("adds a link from the inspector form", async () => {
-    seedDraft({ ...seeded, links: [] });
-    renderCanvas();
-    const inspector = screen.getByTestId("agent-inspector");
-
-    fireEvent.mouseDown(within(inspector).getByRole("combobox", { name: "Type" }));
-    fireEvent.click(screen.getByRole("option", { name: "uses" }));
-
-    fireEvent.mouseDown(within(inspector).getByRole("combobox", { name: "From" }));
-    fireEvent.click(screen.getByRole("option", { name: "agent-1" }));
-
-    fireEvent.mouseDown(within(inspector).getByRole("combobox", { name: "To" }));
-    fireEvent.click(screen.getByRole("option", { name: "skill-1" }));
-
-    fireEvent.click(within(inspector).getByRole("button", { name: "Add link" }));
-    await waitFor(() => expect(screen.getByTestId("agent-link-link-1")).toBeTruthy());
-  });
-
-  it("removes a link and a node", () => {
+  it("removes a link from the inspector and a node with its links from the node", () => {
     seedDraft(seeded);
     renderCanvas();
-    fireEvent.click(screen.getByRole("button", { name: "Remove link-3" }));
+    fireEvent.click(screen.getByTestId("agent-link-link-3"));
+    fireEvent.click(screen.getByRole("button", { name: "Remove link" }));
     expect(screen.queryByTestId("agent-link-link-3")).toBeNull();
+    expect(screen.queryByTestId("agent-inspector")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Remove mcp-1" }));
     expect(screen.queryByTestId("agent-node-mcp-1")).toBeNull();
     expect(screen.queryByTestId("agent-link-link-2")).toBeNull();
+    expect(Object.keys(saved().layout)).not.toContain("mcp-1");
   });
 
-  it("removes a link via its chip delete control in the inspector", () => {
-    seedDraft(seeded);
+  it("moves the entry to another agent and flags the old entry as unlinked", () => {
+    seedDraft({ ...seeded, links: seeded.links.filter((link) => link.type !== "retry") });
     renderCanvas();
-    fireEvent.click(screen.getByRole("button", { name: "Remove link-4" }));
-    expect(screen.queryByTestId("agent-link-link-4")).toBeNull();
+    fireEvent.click(screen.getByTestId("agent-entry-agent-2"));
+    expect(screen.getByTestId("agent-entry-agent-2").textContent).toBe("Entry");
+    expect(within(screen.getByTestId("agent-node-agent-1")).getByText("Not linked to the entry agent.")).toBeTruthy();
   });
 
-  it("surfaces Jev unavailable as an error and renders no advisories", async () => {
+  it("summarizes validation and selects the link a diagnostic points at", () => {
+    seedDraft({ ...seeded, links: [...seeded.links, { id: "link-5", from: "agent-1", to: "agent-2", type: "retry", maxIterations: 20 }] });
+    renderCanvas();
+    const toggle = screen.getByTestId("agent-validation-toggle");
+    expect(toggle.textContent).toMatch(/error/);
+    fireEvent.click(toggle);
+    const list = screen.getByTestId("agent-diagnostics");
+    fireEvent.click(within(list).getByText(/needs maxIterations from 1 to 10/));
+    expect(within(screen.getByTestId("agent-link-editor")).getByTestId("agent-link-iterations")).toHaveProperty("value", "20");
+  });
+
+  it("reports no problems for a valid graph", () => {
+    seedDraft({ ...seeded, links: seeded.links.filter((link) => link.type !== "retry") });
+    renderCanvas();
+    expect(screen.getByTestId("agent-validation-toggle").textContent).toBe("No problems");
+  });
+
+  it("surfaces Jev unavailable in the inspector", async () => {
     seedDraft(seeded);
     vi.mocked(adviseAgentAssembly).mockResolvedValue({ error: { error: "jev_unavailable", message: "Jev is offline." } });
     renderCanvas();
     fireEvent.click(screen.getByTestId("agent-ask-jev"));
-    await waitFor(() => expect(screen.getByText("Jev is offline.")).toBeTruthy());
+    await waitFor(() => expect(within(screen.getByTestId("agent-inspector")).getByText("Jev is offline.")).toBeTruthy());
     expect(adviseAgentAssembly).toHaveBeenCalledWith(expect.objectContaining({ links: expect.any(Array) }));
   });
 
-  it("shows a fallback notice and accepts advice only when probabilities exist", async () => {
+  it("lists advice, marks advised links, and accepts a suggestion", async () => {
     seedDraft(seeded);
     vi.mocked(adviseAgentAssembly).mockResolvedValue({
       data: {
@@ -266,16 +361,20 @@ describe("AgentCanvas", () => {
         ],
         diagnostics: [],
       },
-    } as never);
+    });
     renderCanvas();
     fireEvent.click(screen.getByTestId("agent-ask-jev"));
-    await waitFor(() => expect(screen.getByText("exfiltration", { exact: false })).toBeTruthy());
+    const inspector = await screen.findByTestId("agent-inspector");
+    await waitFor(() => expect(within(inspector).getByText("exfiltration")).toBeTruthy());
+    expect(within(inspector).getByText("link-1: planner → worker")).toBeTruthy();
+    expect(within(inspector).getByText(/Deterministic advice is shown/)).toBeTruthy();
 
-    const accept = screen.getByRole("button", { name: /accept/i });
-    fireEvent.click(accept);
-    const saved = JSON.parse(window.localStorage.getItem(AGENT_STORAGE_KEY) ?? "{}");
-    expect(saved.links[0].mode).toBe("handoff");
-    expect(saved.links[0].decision.decidedBy).toBe("jev");
+    fireEvent.click(within(inspector).getByTestId("jev-accept-link-1"));
+    expect(saved().links[0].mode).toBe("handoff");
+    expect(saved().links[0].decision.decidedBy).toBe("jev");
+
+    fireEvent.click(within(inspector).getByRole("button", { name: "Show link" }));
+    expect(within(screen.getByTestId("agent-link-editor")).getByTestId("jev-advisory-link-1")).toBeTruthy();
   });
 
   it("overrides advice with a user decision", async () => {
@@ -284,6 +383,7 @@ describe("AgentCanvas", () => {
       data: {
         fallback: false,
         notice: "Advisory only.",
+        model: "jev-1",
         advisories: [
           {
             linkId: "link-1",
@@ -297,43 +397,49 @@ describe("AgentCanvas", () => {
           },
         ],
         diagnostics: [],
-        model: "jev-1",
       },
-    } as never);
+    });
     renderCanvas();
     fireEvent.click(screen.getByTestId("agent-ask-jev"));
-    await waitFor(() => expect(screen.getByText("Advisory only.")).toBeTruthy());
-    fireEvent.click(screen.getByRole("button", { name: /override/i }));
-    const saved = JSON.parse(window.localStorage.getItem(AGENT_STORAGE_KEY) ?? "{}");
-    expect(saved.links[0].decision.decidedBy).toBe("user");
+    await screen.findByText("Advisory only.");
+    fireEvent.click(screen.getByTestId("jev-override-link-1"));
+    expect(saved().links[0].decision.decidedBy).toBe("user");
   });
 
   it("opens the export dialog when the canvas is exportable", () => {
     seedDraft(seeded);
     renderCanvas();
-    const button = screen.getByTestId("agent-export-open");
-    expect(button.hasAttribute("disabled")).toBe(false);
-    fireEvent.click(button);
-    expect(screen.getByRole("dialog")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("agent-export-open"));
+    expect(screen.getByTestId("agent-export-dialog")).toBeTruthy();
   });
 
   it("disables export when a placeholder node is present", () => {
     seedDraft({
       ...seeded,
       nodes: [...seeded.nodes, { id: "ph-1", kind: "agent", ref: { namespace: "tutorial", name: "x", version: "1.0.0" }, placeholder: true }],
-      links: [...seeded.links, { id: "link-5", from: "agent-1", to: "ph-1", type: "delegates", mode: "subagent", context: "task-only" }],
     });
     renderCanvas();
     expect(screen.getByTestId("agent-export-open").hasAttribute("disabled")).toBe(true);
-    expect(screen.getByText("Placeholder")).toBeTruthy();
+    expect(within(screen.getByTestId("agent-node-ph-1")).getByText("Placeholder")).toBeTruthy();
   });
 
-  it("warns about nodes not reachable from the entry", () => {
-    seedDraft({
-      ...seeded,
-      nodes: [...seeded.nodes, { id: "orphan", kind: "skill", ref: { namespace: "acme", name: "orphan", version: "1.0.0" } }],
-    });
+  it("clears the canvas after confirmation", () => {
+    seedDraft(seeded);
     renderCanvas();
-    expect(screen.getByText(/Not reachable from the entry agent: orphan/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear canvas" }));
+    expect(screen.queryByTestId("agent-node-agent-1")).toBeNull();
+    expect(saved().nodes).toEqual([]);
+  });
+
+  it("reloads the draft when the guided tour asks for it", () => {
+    renderCanvas();
+    expect(screen.queryByTestId("agent-node-agent-1")).toBeNull();
+    seedDraft(seeded);
+    act(() => {
+      window.dispatchEvent(new Event(TOUR_RELOAD_AGENT_EVENT));
+    });
+    expect(screen.getByTestId("agent-node-agent-1")).toBeTruthy();
+    expect(Object.keys(saved().layout).sort()).toEqual(["agent-1", "agent-2", "mcp-1", "skill-1"]);
   });
 });

@@ -60,7 +60,7 @@ export default async function AssemblyPage() {
         <PageHeader
           icon={<PrecisionManufacturingIcon fontSize="small" />}
           title="Assembly Line"
-          description="Compose modules visually by wiring outputs to inputs."
+          description="Compose modules and agents visually by wiring them together."
           actions={
             <>
               <TourControls />

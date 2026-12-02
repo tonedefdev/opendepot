@@ -22,6 +22,11 @@ agent:
   image:
     repository: ghcr.io/tonedefdev/opendepot/agent-controller
 
+oci:
+  enabled: true
+  image:
+    repository: ghcr.io/tonedefdev/opendepot/oci-controller
+
 depot:
   image:
     repository: ghcr.io/tonedefdev/opendepot/depot-controller

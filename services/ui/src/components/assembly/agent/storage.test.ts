@@ -6,8 +6,10 @@ import {
   ASSEMBLY_KIND_STORAGE_KEY,
   isAssemblyCanvasKind,
   loadAgentDocument,
+  loadAgentLayout,
   loadAssemblyKind,
   parseAgentDocument,
+  parseAgentLayout,
   saveAgentDocument,
   saveAssemblyKind,
 } from "./storage";
@@ -99,6 +101,36 @@ describe("agent canvas persistence", () => {
     localStorage.setItem("opendepot:assembly:v3", JSON.stringify({ tofu: true }));
     saveAgentDocument({ ...EMPTY_AGENT_DOCUMENT, target: "claude" });
     expect(localStorage.getItem("opendepot:assembly:v3")).toBe(JSON.stringify({ tofu: true }));
+  });
+
+  it("stores canvas positions beside the draft without adding them to the document", () => {
+    const doc: AgentDocument = {
+      ...EMPTY_AGENT_DOCUMENT,
+      nodes: [{ id: "agent-1", kind: "agent", ref: { namespace: "a", name: "b", version: "1.0.0" }, entry: true }],
+    };
+    saveAgentDocument(doc, { "agent-1": { x: 10, y: 20 } });
+    expect(loadAgentLayout()).toEqual({ "agent-1": { x: 10, y: 20 } });
+    expect(loadAgentDocument()).not.toHaveProperty("layout");
+    expect(loadAgentDocument().nodes[0]).not.toHaveProperty("position");
+  });
+
+  it("drops stored positions when a document is saved without a layout", () => {
+    saveAgentDocument(EMPTY_AGENT_DOCUMENT, { "agent-1": { x: 10, y: 20 } });
+    saveAgentDocument(EMPTY_AGENT_DOCUMENT);
+    expect(loadAgentLayout()).toEqual({});
+  });
+});
+
+describe("parseAgentLayout", () => {
+  it("keeps only entries with finite coordinates", () => {
+    const raw = JSON.stringify({ nodes: [], links: [], layout: { ok: { x: 1, y: 2 }, bad: { x: "1", y: 2 }, gone: null } });
+    expect(parseAgentLayout(raw)).toEqual({ ok: { x: 1, y: 2 } });
+  });
+
+  it("returns an empty layout for missing or invalid input", () => {
+    expect(parseAgentLayout(null)).toEqual({});
+    expect(parseAgentLayout("{not json")).toEqual({});
+    expect(parseAgentLayout(JSON.stringify({ layout: [] }))).toEqual({});
   });
 });
 

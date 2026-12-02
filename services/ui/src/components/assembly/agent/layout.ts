@@ -1,193 +1,144 @@
-import type { AgentDocument, AgentLink, AgentLinkType, AgentNode } from "./types";
+import type { AgentDocument, AgentLink } from "./types";
+import type { AgentCanvasLayout } from "./storage";
 
-export const LAYOUT_NODE_WIDTH = 184;
-export const LAYOUT_NODE_HEIGHT = 64;
-export const LAYOUT_COLUMN_GAP = 220;
-export const LAYOUT_ROW_GAP = 128;
-export const LAYOUT_PADDING = 32;
-const RETRY_CURVE_OFFSET = 96;
+/** Rendered node width on the canvas. Heights vary with content, so rows use a fixed step. */
+export const AGENT_NODE_WIDTH = 260;
+/** Leaves a 200px gap between columns so a link label fits between the nodes it joins. */
+export const LAYOUT_COLUMN_STEP = 460;
+export const LAYOUT_ROW_STEP = 160;
+export const LAYOUT_ORIGIN = { x: 0, y: 0 };
+/** Nodes the entry cannot reach are laid out in a grid this many columns wide, below the tree. */
+const DETACHED_COLUMNS = 4;
 
-export type AgentLayoutEdgeKind = "primary" | "extra" | "retry";
-
-export interface AgentLayoutNode {
-  id: string;
-  node: AgentNode;
-  depth: number;
-  /** Top-left corner in canvas coordinates. */
-  x: number;
-  y: number;
-}
-
-export interface AgentLayoutEdge {
-  linkId: string;
-  from: string;
-  to: string;
-  type: AgentLinkType;
-  kind: AgentLayoutEdgeKind;
-  /** SVG path data for the edge. */
-  path: string;
-  /** Anchor for the edge label, if the edge has one. */
-  label?: { text: string; x: number; y: number };
-}
-
-export interface AgentLayout {
-  nodes: AgentLayoutNode[];
-  edges: AgentLayoutEdge[];
-  width: number;
-  height: number;
-  /** Ids of nodes that cannot be reached from the entry agent through tree links. */
+export interface AgentAutoLayout {
+  positions: AgentCanvasLayout;
+  /** Ids of nodes the entry agent cannot reach through uses, calls, or delegates links. */
   detached: string[];
 }
 
-interface TreeIndex {
+interface Tree {
   children: Map<string, string[]>;
-  parentLink: Map<string, string>;
   depth: Map<string, number>;
 }
 
-function buildTree(entryId: string, nodeIds: Set<string>, links: AgentLink[]): TreeIndex {
+function treeLinks(doc: AgentDocument): AgentLink[] {
+  const ids = new Set(doc.nodes.map((node) => node.id));
+  return doc.links.filter((link) => link.type !== "retry" && ids.has(link.from) && ids.has(link.to));
+}
+
+/** Breadth-first spanning tree from the entry. Each node is placed under the first link that reaches it. */
+function buildTree(entryId: string, links: AgentLink[]): Tree {
   const children = new Map<string, string[]>();
-  const parentLink = new Map<string, string>();
   const depth = new Map<string, number>([[entryId, 0]]);
   const queue = [entryId];
-
   while (queue.length > 0) {
     const current = queue.shift() as string;
     for (const link of links) {
-      if (link.from !== current || link.type === "retry" || !nodeIds.has(link.to) || depth.has(link.to)) {
-        continue;
-      }
+      if (link.from !== current || depth.has(link.to)) continue;
       depth.set(link.to, (depth.get(current) ?? 0) + 1);
-      parentLink.set(link.to, link.id);
-      const list = children.get(current) ?? [];
-      list.push(link.to);
-      children.set(current, list);
+      children.set(current, [...(children.get(current) ?? []), link.to]);
       queue.push(link.to);
     }
   }
-
-  return { children, parentLink, depth };
+  return { children, depth };
 }
 
-/** Assigns each leaf a column and centers every parent over its children. */
-function assignColumns(entryId: string, tree: TreeIndex): Map<string, number> {
-  const columns = new Map<string, number>();
-  let nextLeaf = 0;
-  const visit = (id: string): number => {
-    const kids = tree.children.get(id) ?? [];
-    if (kids.length === 0) {
-      const column = nextLeaf;
-      nextLeaf += 1;
-      columns.set(id, column);
-      return column;
-    }
-    const kidColumns = kids.map(visit);
-    const column = (kidColumns[0] + kidColumns[kidColumns.length - 1]) / 2;
-    columns.set(id, column);
-    return column;
-  };
-  visit(entryId);
-  return columns;
-}
-
-function curvedPath(sx: number, sy: number, tx: number, ty: number): string {
-  return `M ${sx} ${sy} C ${sx} ${(sy + ty) / 2}, ${tx} ${(sy + ty) / 2}, ${tx} ${ty}`;
-}
-
-function backLinkPath(sx: number, sy: number, tx: number, ty: number): string {
-  const bulge = Math.max(sx, tx) + RETRY_CURVE_OFFSET;
-  return `M ${sx} ${sy} C ${bulge} ${sy}, ${bulge} ${ty}, ${tx} ${ty}`;
+/** Returns the ids reachable from the entry agent, including the entry itself. Empty when there is no entry. */
+export function reachableFromEntry(doc: AgentDocument): Set<string> {
+  const entry = doc.nodes.find((node) => node.kind === "agent" && node.entry);
+  if (!entry) return new Set();
+  return new Set(buildTree(entry.id, treeLinks(doc)).depth.keys());
 }
 
 /**
- * Lays out the agent graph as a tree rooted at the entry agent. Each node is drawn once at its first tree position.
- * Other incoming links to a node are drawn as dashed `extra` edges. Retry links are drawn as curved back links
- * labeled `×N`. Nodes that the entry cannot reach are returned in `detached` and are not placed.
+ * Lays the graph out left to right, like the Tofu canvas: the entry agent sits in the first column and each
+ * link moves one column right. Leaves take consecutive rows and every parent is centered on its children.
+ * Retry links are back links, so they never affect placement. Unreachable nodes go in a grid below the tree.
  */
-export function layoutAgentTree(doc: AgentDocument): AgentLayout {
-  const nodes = new Map(doc.nodes.map((node) => [node.id, node]));
-  const validLinks = doc.links.filter((link) => nodes.has(link.from) && nodes.has(link.to));
+export function autoLayoutAgentGraph(doc: AgentDocument): AgentAutoLayout {
+  const positions: AgentCanvasLayout = {};
   const entry = doc.nodes.find((node) => node.kind === "agent" && node.entry);
+  let nextRow = 0;
 
-  if (!entry) {
-    return {
-      nodes: [],
-      edges: [],
-      width: 0,
-      height: 0,
-      detached: doc.nodes.map((node) => node.id),
+  if (entry) {
+    const tree = buildTree(entry.id, treeLinks(doc));
+    const visit = (id: string): number => {
+      const kids = tree.children.get(id) ?? [];
+      let row: number;
+      if (kids.length === 0) {
+        row = nextRow;
+        nextRow += 1;
+      } else {
+        const rows = kids.map(visit);
+        row = (rows[0] + rows[rows.length - 1]) / 2;
+      }
+      positions[id] = {
+        x: LAYOUT_ORIGIN.x + (tree.depth.get(id) ?? 0) * LAYOUT_COLUMN_STEP,
+        y: LAYOUT_ORIGIN.y + row * LAYOUT_ROW_STEP,
+      };
+      return row;
     };
+    visit(entry.id);
   }
 
-  const tree = buildTree(entry.id, new Set(nodes.keys()), validLinks);
-  const columns = assignColumns(entry.id, tree);
+  const detached = doc.nodes.filter((node) => !(node.id in positions)).map((node) => node.id);
+  // Leave a blank row between the tree and the unreachable nodes so the gap reads as "not connected".
+  const detachedTop = nextRow === 0 ? 0 : nextRow + 0.5;
+  detached.forEach((id, index) => {
+    positions[id] = {
+      x: LAYOUT_ORIGIN.x + (index % DETACHED_COLUMNS) * LAYOUT_COLUMN_STEP,
+      y: LAYOUT_ORIGIN.y + (detachedTop + Math.floor(index / DETACHED_COLUMNS)) * LAYOUT_ROW_STEP,
+    };
+  });
 
-  const layoutNodes: AgentLayoutNode[] = [];
-  for (const [id, column] of columns) {
-    const depth = tree.depth.get(id) ?? 0;
-    layoutNodes.push({
-      id,
-      node: nodes.get(id) as AgentNode,
-      depth,
-      x: LAYOUT_PADDING + column * LAYOUT_COLUMN_GAP,
-      y: LAYOUT_PADDING + depth * LAYOUT_ROW_GAP,
-    });
-  }
-  const byId = new Map(layoutNodes.map((item) => [item.id, item]));
+  return { positions, detached };
+}
 
-  const edges: AgentLayoutEdge[] = [];
-  for (const link of validLinks) {
-    const source = byId.get(link.from);
-    const target = byId.get(link.to);
-    if (!source || !target) {
-      continue;
+export interface CanvasRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** Height assumed for a node that has not been measured yet. */
+export const AGENT_NODE_ESTIMATED_HEIGHT = 120;
+/** Side-by-side slots keep the same 200px gap as layout columns so a link label fits between them. */
+const OPEN_SLOT_GAP_X = LAYOUT_COLUMN_STEP - AGENT_NODE_WIDTH;
+const OPEN_SLOT_GAP_Y = 40;
+
+/**
+ * Finds the slot closest to `target` where a new node does not overlap any existing node. Slots form a grid
+ * one node plus a gap apart, searched ring by ring, preferring right and down over left and up.
+ */
+export function findOpenPosition(target: { x: number; y: number }, occupied: CanvasRect[]): { x: number; y: number } {
+  const width = AGENT_NODE_WIDTH;
+  const height = AGENT_NODE_ESTIMATED_HEIGHT;
+  const stepX = width + OPEN_SLOT_GAP_X;
+  const stepY = height + OPEN_SLOT_GAP_Y;
+  const padX = OPEN_SLOT_GAP_X / 2;
+  const padY = OPEN_SLOT_GAP_Y / 2;
+  const isOpen = (x: number, y: number) =>
+    occupied.every(
+      (rect) =>
+        x + width + padX <= rect.x || x >= rect.x + rect.width + padX || y + height + padY <= rect.y || y >= rect.y + rect.height + padY,
+    );
+
+  for (let ring = 0; ring <= 12; ring += 1) {
+    const candidates: Array<{ dx: number; dy: number }> = [];
+    for (let dy = -ring; dy <= ring; dy += 1) {
+      for (let dx = -ring; dx <= ring; dx += 1) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) === ring) candidates.push({ dx, dy });
+      }
     }
-
-    if (link.type === "retry") {
-      const sx = source.x + LAYOUT_NODE_WIDTH;
-      const sy = source.y + LAYOUT_NODE_HEIGHT / 2;
-      const tx = target.x + LAYOUT_NODE_WIDTH;
-      const ty = target.y + LAYOUT_NODE_HEIGHT / 2;
-      edges.push({
-        linkId: link.id,
-        from: link.from,
-        to: link.to,
-        type: link.type,
-        kind: "retry",
-        path: backLinkPath(sx, sy, tx, ty),
-        label: {
-          text: `×${link.maxIterations ?? 1}`,
-          x: Math.max(sx, tx) + RETRY_CURVE_OFFSET * 0.75,
-          y: (sy + ty) / 2,
-        },
-      });
-      continue;
+    candidates.sort(
+      (a, b) => Math.hypot(a.dx, a.dy) - Math.hypot(b.dx, b.dy) || Number(a.dy < 0) - Number(b.dy < 0) || Number(a.dx < 0) - Number(b.dx < 0),
+    );
+    for (const { dx, dy } of candidates) {
+      const x = target.x + dx * stepX;
+      const y = target.y + dy * stepY;
+      if (isOpen(x, y)) return { x, y };
     }
-
-    const isPrimary = tree.parentLink.get(link.to) === link.id;
-    const sx = source.x + LAYOUT_NODE_WIDTH / 2;
-    const sy = source.y + LAYOUT_NODE_HEIGHT;
-    const tx = target.x + LAYOUT_NODE_WIDTH / 2;
-    const ty = target.y;
-    edges.push({
-      linkId: link.id,
-      from: link.from,
-      to: link.to,
-      type: link.type,
-      kind: isPrimary ? "primary" : "extra",
-      path: curvedPath(sx, sy, tx, ty),
-    });
   }
-
-  const detached = doc.nodes.filter((node) => !byId.has(node.id)).map((node) => node.id);
-  const maxColumn = Math.max(0, ...columns.values());
-  const maxDepth = Math.max(0, ...layoutNodes.map((item) => item.depth));
-
-  return {
-    nodes: layoutNodes,
-    edges,
-    width: LAYOUT_PADDING * 2 + (maxColumn + 1) * LAYOUT_COLUMN_GAP,
-    height: LAYOUT_PADDING * 2 + maxDepth * LAYOUT_ROW_GAP + LAYOUT_NODE_HEIGHT,
-    detached,
-  };
+  return target;
 }

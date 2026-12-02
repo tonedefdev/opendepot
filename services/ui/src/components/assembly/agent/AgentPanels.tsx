@@ -4,6 +4,7 @@ import * as React from "react";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import ButtonBase from "@mui/material/ButtonBase";
 import Chip from "@mui/material/Chip";
 import Dialog from "@mui/material/Dialog";
 import DialogActions from "@mui/material/DialogActions";
@@ -29,24 +30,166 @@ function PlainText({ value }: { value: string }) {
   return <>{value}</>;
 }
 
-export function DiagnosticList({ items }: { items: AgentDiagnostic[] }) {
+export interface DiagnosticListProps {
+  items: AgentDiagnostic[];
+  /** Makes each diagnostic that points at a node or link clickable. */
+  onSelect?: (item: AgentDiagnostic) => void;
+}
+
+/** True when a diagnostic names a node or a `links/<id>` path that the canvas can jump to. */
+export function diagnosticHasTarget(item: AgentDiagnostic): boolean {
+  return Boolean(item.nodeId) || Boolean(item.path?.startsWith("links/"));
+}
+
+export function DiagnosticList({ items, onSelect }: DiagnosticListProps) {
   return (
     <Stack component="ul" spacing={0.75} sx={{ m: 0, pl: 0, listStyle: "none" }} data-testid="agent-diagnostics">
-      {items.map((item, index) => (
-        <Box component="li" key={`${item.code}-${index}`} sx={{ display: "flex", gap: 1, alignItems: "baseline" }}>
-          <Chip
-            size="small"
-            label={item.code}
-            color={(item.severity ?? "error") === "error" ? "error" : "warning"}
-            variant="outlined"
-            sx={{ fontFamily: "var(--od-font-mono)", fontSize: "0.7rem" }}
-          />
-          <Typography variant="body2">
-            <PlainText value={item.message} />
+      {items.map((item, index) => {
+        const content = (
+          <>
+            <Chip
+              size="small"
+              label={item.code}
+              color={(item.severity ?? "error") === "error" ? "error" : "warning"}
+              variant="outlined"
+              sx={{ fontFamily: "var(--od-font-mono)", fontSize: "0.7rem", flexShrink: 0 }}
+            />
+            <Typography variant="body2" sx={{ textAlign: "left" }}>
+              <PlainText value={item.message} />
+            </Typography>
+          </>
+        );
+        const clickable = onSelect && diagnosticHasTarget(item);
+        return (
+          <Box component="li" key={`${item.code}-${index}`}>
+            {clickable ? (
+              <ButtonBase
+                onClick={() => onSelect(item)}
+                sx={{
+                  display: "flex",
+                  gap: 1,
+                  alignItems: "baseline",
+                  justifyContent: "flex-start",
+                  width: "100%",
+                  p: 0.5,
+                  mx: -0.5,
+                  borderRadius: 1,
+                  "&:hover": { bgcolor: "action.hover" },
+                }}
+              >
+                {content}
+              </ButtonBase>
+            ) : (
+              <Box sx={{ display: "flex", gap: 1, alignItems: "baseline" }}>{content}</Box>
+            )}
+          </Box>
+        );
+      })}
+    </Stack>
+  );
+}
+
+const MODES: AgentDelegateMode[] = ["subagent", "handoff", "parallel"];
+
+function formatPercent(value: number): string {
+  return `${Math.round(value * 100)}%`;
+}
+
+export interface JevAdvisoryCardProps {
+  advisory: AgentAdvisory;
+  link: AgentLink | undefined;
+  /** Display name of each endpoint. Falls back to the node id. */
+  fromName?: string;
+  toName?: string;
+  onAccept: (advisory: AgentAdvisory) => void;
+  onOverride: (advisory: AgentAdvisory, mode: AgentDelegateMode) => void;
+  /** Shows a Show link action that selects the link on the canvas. */
+  onShowLink?: (linkId: string) => void;
+}
+
+/** One advisory. Reason, notice, and risk flags render as plain text only. */
+export function JevAdvisoryCard({ advisory, link, fromName, toName, onAccept, onOverride, onShowLink }: JevAdvisoryCardProps) {
+  const [override, setOverride] = React.useState<AgentDelegateMode | null>(null);
+  const isDelegate = advisory.type === "delegates";
+  const probabilities = advisory.probabilities;
+  const chosen = override ?? link?.mode ?? advisory.mode ?? "subagent";
+  const decided = link?.decision !== undefined;
+
+  return (
+    <Box sx={{ border: 1, borderColor: "divider", borderRadius: 1, p: 1.5 }} data-testid={`jev-advisory-${advisory.linkId}`}>
+      <Stack direction="row" spacing={1} sx={{ alignItems: "flex-start" }}>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Typography variant="subtitle2" sx={{ fontFamily: "var(--od-font-mono)", fontSize: "0.8125rem", overflowWrap: "anywhere" }}>
+            <PlainText value={`${advisory.linkId}: ${fromName ?? advisory.from} → ${toName ?? advisory.to}`} />
+          </Typography>
+          <Typography variant="caption" color="text.secondary">
+            {advisory.source === "jev" ? "Jev" : "Deterministic"} · {advisory.type}
+            {advisory.mode ? ` · suggests ${advisory.mode}` : ""}
           </Typography>
         </Box>
-      ))}
-    </Stack>
+        {onShowLink && (
+          <Button size="small" color="inherit" onClick={() => onShowLink(advisory.linkId)} sx={{ flexShrink: 0, color: "text.secondary" }}>
+            Show link
+          </Button>
+        )}
+      </Stack>
+      {probabilities && (
+        <Stack direction="row" spacing={1} useFlexGap sx={{ mt: 1, flexWrap: "wrap" }} data-testid="jev-probabilities">
+          {MODES.map((mode) => (
+            <Chip key={mode} size="small" variant="outlined" label={`${mode} ${formatPercent(probabilities[mode])}`} />
+          ))}
+        </Stack>
+      )}
+      {advisory.riskFlags && advisory.riskFlags.length > 0 && (
+        <Stack direction="row" spacing={1} useFlexGap sx={{ mt: 1, flexWrap: "wrap" }} data-testid="jev-risk-flags">
+          {advisory.riskFlags.map((flag) => (
+            <Chip key={flag} size="small" color="warning" variant="outlined" label={<PlainText value={flag} />} />
+          ))}
+        </Stack>
+      )}
+      {isDelegate && (
+        <Stack direction="row" spacing={1} useFlexGap sx={{ mt: 1.5, alignItems: "center", flexWrap: "wrap" }}>
+          <Button
+            size="small"
+            variant="outlined"
+            disabled={!probabilities}
+            onClick={() => onAccept(advisory)}
+            data-testid={`jev-accept-${advisory.linkId}`}
+          >
+            Accept
+          </Button>
+          <TextField
+            select
+            size="small"
+            label="Override mode"
+            value={chosen}
+            onChange={(event) => setOverride(event.target.value as AgentDelegateMode)}
+            sx={{ minWidth: 140 }}
+            slotProps={{ htmlInput: { "data-testid": `jev-override-select-${advisory.linkId}` } }}
+          >
+            {MODES.map((mode) => (
+              <MenuItem key={mode} value={mode}>
+                {mode}
+              </MenuItem>
+            ))}
+          </TextField>
+          <Button
+            size="small"
+            color="inherit"
+            onClick={() => onOverride(advisory, chosen)}
+            data-testid={`jev-override-${advisory.linkId}`}
+          >
+            Override
+          </Button>
+          {decided && <Chip size="small" variant="outlined" label={`decided by ${link?.decision?.decidedBy}`} />}
+        </Stack>
+      )}
+      {!probabilities && isDelegate && (
+        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1 }}>
+          Jev did not return mode probabilities, so accept is unavailable. Choose a mode yourself.
+        </Typography>
+      )}
+    </Box>
   );
 }
 
@@ -57,18 +200,13 @@ export interface JevPanelProps {
   links: AgentLink[];
   onAccept: (advisory: AgentAdvisory) => void;
   onOverride: (advisory: AgentAdvisory, mode: AgentDelegateMode) => void;
+  /** Resolves a node id to its display name. */
+  nodeName?: (id: string) => string;
+  onShowLink?: (linkId: string) => void;
 }
 
-const MODES: AgentDelegateMode[] = ["subagent", "handoff", "parallel"];
-
-function formatPercent(value: number): string {
-  return `${Math.round(value * 100)}%`;
-}
-
-/** Shows Jev's per-link advice. Reason, notice, and risk flags render as plain text only. */
-export function JevPanel({ advisories, notice, error, links, onAccept, onOverride }: JevPanelProps) {
-  const [overrides, setOverrides] = React.useState<Record<string, AgentDelegateMode>>({});
-
+/** Shows Jev's per-link advice. */
+export function JevPanel({ advisories, notice, error, links, onAccept, onOverride, nodeName, onShowLink }: JevPanelProps) {
   if (error) {
     return (
       <Alert severity="warning" data-testid="jev-unavailable">
@@ -92,84 +230,18 @@ export function JevPanel({ advisories, notice, error, links, onAccept, onOverrid
           <PlainText value={notice} />
         </Alert>
       )}
-      {advisories.map((advisory) => {
-        const link = links.find((item) => item.id === advisory.linkId);
-        const isDelegate = advisory.type === "delegates";
-        const probabilities = advisory.probabilities;
-        const chosen = overrides[advisory.linkId] ?? link?.mode ?? advisory.mode ?? "subagent";
-        const decided = link?.decision !== undefined;
-        return (
-          <Box key={advisory.linkId} sx={{ border: 1, borderColor: "divider", borderRadius: 1, p: 1.5 }}>
-            <Typography variant="subtitle2" sx={{ fontFamily: "var(--od-font-mono)" }}>
-              <PlainText value={`${advisory.linkId}: ${advisory.from} → ${advisory.to}`} />
-            </Typography>
-            <Typography variant="caption" color="text.secondary">
-              {advisory.source === "jev" ? "Jev" : "Deterministic"} · {advisory.type}
-              {advisory.mode ? ` · suggests ${advisory.mode}` : ""}
-            </Typography>
-            {probabilities && (
-              <Stack direction="row" spacing={1} sx={{ mt: 1 }} data-testid="jev-probabilities">
-                {MODES.map((mode) => (
-                  <Chip key={mode} size="small" label={`${mode} ${formatPercent(probabilities[mode])}`} />
-                ))}
-              </Stack>
-            )}
-            {advisory.riskFlags && advisory.riskFlags.length > 0 && (
-              <Stack direction="row" spacing={1} sx={{ mt: 1 }} data-testid="jev-risk-flags">
-                {advisory.riskFlags.map((flag) => (
-                  <Chip key={flag} size="small" color="warning" variant="outlined" label={<PlainText value={flag} />} />
-                ))}
-              </Stack>
-            )}
-            {isDelegate && (
-              <Stack direction="row" spacing={1} sx={{ mt: 1.5, alignItems: "center" }}>
-                <Button
-                  size="small"
-                  variant="contained"
-                  disabled={!probabilities}
-                  onClick={() => onAccept(advisory)}
-                  data-testid={`jev-accept-${advisory.linkId}`}
-                >
-                  Accept
-                </Button>
-                <TextField
-                  select
-                  size="small"
-                  label="Override mode"
-                  value={chosen}
-                  onChange={(event) =>
-                    setOverrides((current) => ({
-                      ...current,
-                      [advisory.linkId]: event.target.value as AgentDelegateMode,
-                    }))
-                  }
-                  sx={{ minWidth: 160 }}
-                  slotProps={{ htmlInput: { "data-testid": `jev-override-select-${advisory.linkId}` } }}
-                >
-                  {MODES.map((mode) => (
-                    <MenuItem key={mode} value={mode}>
-                      {mode}
-                    </MenuItem>
-                  ))}
-                </TextField>
-                <Button
-                  size="small"
-                  onClick={() => onOverride(advisory, chosen)}
-                  data-testid={`jev-override-${advisory.linkId}`}
-                >
-                  Override
-                </Button>
-                {decided && <Chip size="small" label={`decided by ${link?.decision?.decidedBy}`} />}
-              </Stack>
-            )}
-            {!probabilities && isDelegate && (
-              <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1 }}>
-                Jev did not return mode probabilities, so accept is unavailable. Choose a mode yourself.
-              </Typography>
-            )}
-          </Box>
-        );
-      })}
+      {advisories.map((advisory) => (
+        <JevAdvisoryCard
+          key={advisory.linkId}
+          advisory={advisory}
+          link={links.find((item) => item.id === advisory.linkId)}
+          fromName={nodeName?.(advisory.from)}
+          toName={nodeName?.(advisory.to)}
+          onAccept={onAccept}
+          onOverride={onOverride}
+          onShowLink={onShowLink}
+        />
+      ))}
     </Stack>
   );
 }

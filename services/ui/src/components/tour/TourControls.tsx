@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type MouseEvent } from "react";
+import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Menu from "@mui/material/Menu";
 import MenuItem from "@mui/material/MenuItem";
@@ -37,12 +38,21 @@ export function TourControls() {
       <Button
         aria-haspopup="menu"
         aria-expanded={menuAnchor ? "true" : "false"}
+        aria-label="Take the tour"
         variant="outlined"
         size="small"
         startIcon={<SchoolIcon fontSize="small" />}
         onClick={openMenu}
+        // Phones show only the icon so the header keeps the canvas toggle on one line.
+        sx={{
+          whiteSpace: "nowrap",
+          minWidth: { xs: 0, sm: 64 },
+          "& .MuiButton-startIcon": { mr: { xs: 0, sm: 1 }, ml: { xs: 0, sm: -0.5 } },
+        }}
       >
-        Take the tour
+        <Box component="span" sx={{ display: { xs: "none", sm: "inline" } }}>
+          Take the tour
+        </Box>
       </Button>
       <Menu anchorEl={menuAnchor} open={menuAnchor !== null} onClose={closeMenu}>
         {hasPausedTrack && (
@@ -73,12 +83,13 @@ export function TourControls() {
         <Paper
           elevation={6}
           sx={{
+            // Sits under the header's Take the tour button, clear of the app sidebar and the canvas controls.
             position: "fixed",
-            left: 16,
-            bottom: 16,
+            top: 72,
+            right: 16,
             zIndex: (theme) => theme.zIndex.snackbar,
             p: 1.5,
-            maxWidth: 320,
+            maxWidth: "min(360px, calc(100vw - 32px))",
             border: 1,
             borderColor: "divider",
           }}

@@ -41,8 +41,47 @@ export function loadAgentDocument(): AgentDocument {
   return parseAgentDocument(localStorage.getItem(AGENT_STORAGE_KEY));
 }
 
-export function saveAgentDocument(doc: AgentDocument) {
-  localStorage.setItem(AGENT_STORAGE_KEY, JSON.stringify(doc));
+export interface AgentNodePosition {
+  x: number;
+  y: number;
+}
+
+export type AgentCanvasLayout = Record<string, AgentNodePosition>;
+
+function isPosition(value: unknown): value is AgentNodePosition {
+  return isRecord(value) && Number.isFinite(value.x) && Number.isFinite(value.y);
+}
+
+/**
+ * Restores the canvas node positions stored beside a draft. Positions live in a `layout` field next to the
+ * document rather than on the nodes, because the server rejects unknown node fields. `parseAgentDocument`
+ * ignores the field, so it never reaches the export, advise, or Schematic payloads.
+ */
+export function parseAgentLayout(raw: string | null): AgentCanvasLayout {
+  if (!raw) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!isRecord(parsed) || !isRecord(parsed.layout)) return {};
+    const layout: AgentCanvasLayout = {};
+    for (const [id, position] of Object.entries(parsed.layout)) {
+      if (isPosition(position)) layout[id] = { x: position.x, y: position.y };
+    }
+    return layout;
+  } catch {
+    return {};
+  }
+}
+
+export function loadAgentLayout(): AgentCanvasLayout {
+  return parseAgentLayout(localStorage.getItem(AGENT_STORAGE_KEY));
+}
+
+/**
+ * Saves a draft. Callers that load a document from elsewhere (the tour, a Schematic) omit `layout`, which
+ * drops the old positions so the canvas lays the new graph out from scratch.
+ */
+export function saveAgentDocument(doc: AgentDocument, layout?: AgentCanvasLayout) {
+  localStorage.setItem(AGENT_STORAGE_KEY, JSON.stringify(layout ? { ...doc, layout } : doc));
 }
 
 export function loadAssemblyKind(): AssemblyCanvasKind {

@@ -104,6 +104,44 @@ test.beforeEach(async ({ page }) => {
 });
 
 test.describe("agent assembly", () => {
+  test("pans and zooms the Agent canvas", async ({ page }) => {
+    await page.goto("/assembly", { waitUntil: "domcontentloaded" });
+    const viewport = page.locator(".react-flow__viewport");
+    await expect(page.getByTestId("agent-node-release-captain")).toBeVisible();
+
+    const before = await viewport.getAttribute("style");
+    await page.getByRole("button", { name: "zoom in" }).click();
+    await expect.poll(() => viewport.getAttribute("style")).not.toBe(before);
+
+    const zoomed = await viewport.getAttribute("style");
+    const pane = await page.locator(".react-flow__pane").boundingBox();
+    if (!pane) throw new Error("canvas pane is not rendered");
+    await page.mouse.move(pane.x + pane.width - 40, pane.y + pane.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(pane.x + pane.width - 240, pane.y + pane.height / 2 + 60, { steps: 10 });
+    await page.mouse.up();
+    await expect.poll(() => viewport.getAttribute("style")).not.toBe(zoomed);
+  });
+
+  test("links agents by dragging from a handle and edits the new link", async ({ page }) => {
+    await page.addInitScript(
+      ({ draftKey, draft }) => localStorage.setItem(draftKey, JSON.stringify({ ...draft, links: [] })),
+      { draftKey: AGENT_STORAGE_KEY, draft: agentDraft },
+    );
+    await page.goto("/assembly", { waitUntil: "domcontentloaded" });
+
+    const source = page.getByTestId("agent-node-release-captain").locator(".react-flow__handle-right");
+    const target = page.getByTestId("agent-node-security-reviewer").locator(".react-flow__handle-left");
+    await expect(source).toBeVisible();
+    await source.dragTo(target);
+
+    const editor = page.getByTestId("agent-link-editor");
+    await expect(editor).toBeVisible();
+    await expect(editor).toContainText("Delegates link");
+    await editor.getByRole("button", { name: "handoff" }).click();
+    await expect(page.getByTestId("agent-link-link-1")).toHaveText("handoff · task-only");
+  });
+
   test("loads the Agent canvas with delegates and a bounded retry loop", async ({ page }) => {
     await page.goto("/assembly", { waitUntil: "domcontentloaded" });
 

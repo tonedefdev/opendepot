@@ -38,7 +38,6 @@ import { TOGGLE_NODE_MAP_EVENT } from "@/components/MobileMapButton";
 import { isValidInstanceName, literalValidationError, renderTypeCompact, typesRoughlyCompatible } from "@/lib/ctyType";
 import ModuleNode, { type ModuleNodeData } from "./ModuleNode";
 import AgentCanvas from "./agent/AgentCanvas";
-import { loadAgentDocument } from "./agent/storage";
 import { SaveSchematicButton } from "@/components/schematics/SaveSchematicButton";
 import { READ_ONLY_PERMISSIONS, type SchematicPermissions } from "@/lib/schematicsApi";
 import { ASSEMBLY_KIND_EVENT, type AssemblyCanvasKind, isAssemblyCanvasKind, loadAssemblyKind } from "./agent/storage";
@@ -1677,19 +1676,12 @@ export default function AssemblyCanvas(props: Props) {
 
   if (kind === "agent") {
     return (
-      <Box sx={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0 }}>
-        <Box sx={{ display: "flex", justifyContent: "flex-end", px: 1.5, py: 0.5 }}>
-          <SaveSchematicButton
-            assemblyKind="Agent"
-            permissions={props.schematicPermissions ?? READ_ONLY_PERMISSIONS}
-            getDocument={loadAgentDocument}
-            getTutorial={() => Boolean(loadAgentDocument().tutorial)}
-          />
-        </Box>
-        <Box sx={{ flex: 1, minHeight: 0 }}>
-          <AgentCanvas agents={props.agents ?? []} skills={props.skills ?? []} mcpServers={props.mcpServers ?? []} />
-        </Box>
-      </Box>
+      <AgentCanvas
+        agents={props.agents ?? []}
+        skills={props.skills ?? []}
+        mcpServers={props.mcpServers ?? []}
+        schematicPermissions={props.schematicPermissions}
+      />
     );
   }
 
