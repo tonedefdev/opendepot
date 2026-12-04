@@ -62,11 +62,11 @@ export default async function AssemblyPage() {
           title="Assembly Line"
           description="Compose modules and agents visually by wiring them together."
           actions={
-            <>
+            <Box sx={{ display: "flex", alignItems: "center", gap: { xs: 0.5, sm: 1 } }}>
               <TourControls />
               <AssemblyKindToggle />
               <MobileMapButton />
-            </>
+            </Box>
           }
         />
         {fetchError && (

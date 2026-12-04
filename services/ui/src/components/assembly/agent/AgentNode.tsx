@@ -12,6 +12,7 @@ import CloseIcon from "@mui/icons-material/Close";
 import FlagOutlinedIcon from "@mui/icons-material/FlagOutlined";
 import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
 import { DepotKindIcon, type DepotKind } from "@/components/DepotKindIcon";
+import { sourceHandleStyle, targetHandleStyle } from "../connectors";
 import { AGENT_NODE_WIDTH } from "./layout";
 import { NODE_KIND_COLOR, NODE_PREFIX_LABEL, NODE_ROUTE_KIND, nodeDisplayName } from "./links";
 import type { AgentNode, AgentNodeKind } from "./types";
@@ -39,8 +40,6 @@ function tourAnchor(node: AgentNode): string | undefined {
   return node.entry ? "agent-entry" : undefined;
 }
 
-const handleBase = { width: 10, height: 10, borderWidth: 2, borderStyle: "solid" } as const;
-
 function AgentFlowNode({ data, selected }: NodeProps<AgentNodeData>) {
   const { node, detached, diagnostics, summary, onRemove, onToggleEntry } = data;
   const color = NODE_KIND_COLOR[node.kind];
@@ -67,17 +66,7 @@ function AgentFlowNode({ data, selected }: NodeProps<AgentNodeData>) {
         position: "relative",
       }}
     >
-      <Handle
-        type="target"
-        position={Position.Left}
-        id="in"
-        style={{
-          ...handleBase,
-          left: -6,
-          background: "var(--mui-palette-background-paper)",
-          borderColor: "var(--mui-palette-text-secondary)",
-        }}
-      />
+      <Handle type="target" position={Position.Left} id="in" style={targetHandleStyle} />
       {node.kind === "agent" && (
         <>
           <Handle
@@ -85,7 +74,7 @@ function AgentFlowNode({ data, selected }: NodeProps<AgentNodeData>) {
             position={Position.Right}
             id="out"
             title="Drag to a skill, MCP server, or agent to link it"
-            style={{ ...handleBase, right: -6, background: color, borderColor: "var(--mui-palette-background-paper)" }}
+            style={sourceHandleStyle(color)}
           />
           {/* Retry links loop under the nodes, so they attach to hidden handles on the bottom edge. */}
           <Handle type="source" position={Position.Bottom} id="retry-out" isConnectable={false} style={{ opacity: 0, left: "62%" }} />

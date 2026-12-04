@@ -20,6 +20,7 @@ import type { TypeSpec, ValueSpec, VariableValidation } from "./types";
 import { renderTypeSpecCompact } from "./typeSpec";
 import VariableModal from "./VariableModal";
 import { areAssemblyNodePropsEqual } from "./nodeMemo";
+import { nodeShellCornersSx, sourceHandleStyle } from "./connectors";
 
 export interface VariableNodeData {
   name: string;
@@ -75,7 +76,7 @@ function VariableNode({ data }: NodeProps<VariableNodeData>) {
         borderColor: nameError || validationError || diagnostics.length > 0 ? "#f85149" : "transparent",
         bgcolor: "background.paper",
         boxShadow: 3,
-        overflow: "hidden",
+        ...nodeShellCornersSx,
       }}
     >
       <Box sx={{ px: 1, py: 0.75, bgcolor: "action.hover", display: "flex", alignItems: "center", gap: 0.5 }}>
@@ -192,7 +193,7 @@ function VariableNode({ data }: NodeProps<VariableNodeData>) {
         >
           Value
         </Typography>
-        <Box sx={{ position: "relative", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 0.5, px: 1, py: 0.375 }}>
+        <Box sx={{ position: "relative", display: "flex", alignItems: "center", gap: 0.5, px: 1, py: 0.375 }}>
           <Typography variant="caption" noWrap>
             var.{name || "?"}
           </Typography>
@@ -201,13 +202,13 @@ function VariableNode({ data }: NodeProps<VariableNodeData>) {
             position={Position.Right}
             id="value"
             isConnectable={false}
-            style={{ position: "relative", transform: "none", width: 8, height: 8, background: "var(--mui-palette-primary-main)" }}
+            style={sourceHandleStyle("var(--od-assembly-variable)")}
           />
         </Box>
         {attributes.map((attr) => (
           <Box
             key={attr.name}
-            sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 0.5, px: 1, py: 0.375 }}
+            sx={{ position: "relative", display: "flex", alignItems: "center", gap: 0.5, px: 1, py: 0.375 }}
           >
             <Tooltip title={attr.type.kind} placement="top">
               <Typography variant="caption" noWrap>
@@ -219,7 +220,7 @@ function VariableNode({ data }: NodeProps<VariableNodeData>) {
               position={Position.Right}
               id={`attr:${attr.name}`}
               isConnectable={false}
-              style={{ position: "relative", transform: "none", width: 8, height: 8, background: "var(--mui-palette-primary-main)" }}
+              style={sourceHandleStyle("var(--od-assembly-variable)")}
             />
           </Box>
         ))}

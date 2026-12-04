@@ -10,6 +10,7 @@ import ReactFlow, {
   useNodesState,
   useReactFlow,
   type Edge,
+  type EdgeTypes,
   type Node,
   type NodeTypes,
 } from "reactflow";
@@ -26,6 +27,8 @@ import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
 import LinearProgress from "@mui/material/LinearProgress";
 import IconButton from "@mui/material/IconButton";
+import Tooltip from "@mui/material/Tooltip";
+import AccountTreeOutlined from "@mui/icons-material/AccountTreeOutlined";
 import DeleteSweepIcon from "@mui/icons-material/DeleteSweep";
 import AddIcon from "@mui/icons-material/Add";
 import DownloadIcon from "@mui/icons-material/Download";
@@ -43,6 +46,8 @@ import { READ_ONLY_PERMISSIONS, type SchematicPermissions } from "@/lib/schemati
 import { ASSEMBLY_KIND_EVENT, type AssemblyCanvasKind, isAssemblyCanvasKind, loadAssemblyKind } from "./agent/storage";
 import VariableNode, { type VariableNodeData } from "./VariableNode";
 import ProviderNode, { type ProviderNodeData } from "./ProviderNode";
+import { layoutTofuGraph } from "./tofuLayout";
+import TofuWireEdge, { TOFU_WIRE_STYLE, type TofuWireData, type TofuWireTone } from "./TofuWireEdge";
 import { emptyProviderConfiguration, providerConfigurationForSchema } from "./ProviderConfigurationEditor";
 import { emptyValueSpec, enumerateForEachKeys, metaExprCtyType, objectAttributePaths, typeSpecToCtyType } from "./typeSpec";
 import {
@@ -71,6 +76,12 @@ function formatAssemblyDiagnostic(diagnostic: AssemblyDiagnostic): string {
 }
 
 const nodeTypes: NodeTypes = { module: ModuleNode, variable: VariableNode, provider: ProviderNode };
+const edgeTypes: EdgeTypes = { wire: TofuWireEdge };
+
+/** Edge fields for a Tofu wire of one tone. `style` repeats what TofuWireEdge draws so the edge list stays self-describing. */
+function wire(tone: TofuWireTone): Pick<Edge<TofuWireData>, "type" | "data" | "style"> {
+  return { type: "wire", data: { tone }, style: TOFU_WIRE_STYLE[tone] };
+}
 
 interface Props {
   modules: BrowseResource[];
@@ -422,7 +433,8 @@ function AssemblyCanvasInner({ modules, providers, schematicPermissions }: Props
   const currentDocumentFingerprintRef = useRef(documentFingerprint);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const { screenToFlowPosition } = useReactFlow();
+  const { screenToFlowPosition, fitView } = useReactFlow();
+  const pendingFitRef = useRef(false);
 
   useEffect(() => {
     currentDocumentFingerprintRef.current = documentFingerprint;
@@ -1044,8 +1056,8 @@ function AssemblyCanvasInner({ modules, providers, schematicPermissions }: Props
   // Edges are entirely derived from field values in "reference" mode — there
   // is no manual wire-dragging in this UI. Setting a field to
   // `module.<name>.<output>` or `var.<name>` IS what draws the connection.
-  const edges = useMemo<Edge[]>(() => {
-    const result: Edge[] = [];
+  const edges = useMemo<Edge<TofuWireData>[]>(() => {
+    const result: Edge<TofuWireData>[] = [];
 
     for (const node of nodes) {
       if (node.data.kind !== "module") continue;
@@ -1092,12 +1104,10 @@ function AssemblyCanvasInner({ modules, providers, schematicPermissions }: Props
           sourceHandle,
           target: node.id,
           targetHandle: "in",
-          animated: true,
-          style: compatible ? { stroke: "var(--od-accent)" } : { stroke: "#f85149", strokeDasharray: "4 3" },
+          ...wire(!compatible ? "error" : matched?.sourceKind === "variable" ? "variable" : "reference"),
           label: compatible
             ? `${variable.name}${selectorSuffix}${outputSelectorSuffix}`
             : `${variable.name}${selectorSuffix}${outputSelectorSuffix} (type mismatch?)`,
-          labelStyle: { fill: compatible ? "#8b949e" : "#f85149", fontSize: 10 },
         });
       }
 
@@ -1120,10 +1130,8 @@ function AssemblyCanvasInner({ modules, providers, schematicPermissions }: Props
             sourceHandle,
             target: node.id,
             targetHandle: "in",
-            animated: true,
-            style: { stroke: "var(--mui-palette-primary-main)" },
+            ...wire(matched?.sourceKind === "variable" ? "variable-loop" : "loop"),
             label: "count",
-            labelStyle: { fill: "var(--mui-palette-primary-main)", fontSize: 10 },
           });
         }
       }
@@ -1136,10 +1144,8 @@ function AssemblyCanvasInner({ modules, providers, schematicPermissions }: Props
           sourceHandle: "value",
           target: node.id,
           targetHandle: "in",
-          animated: true,
-          style: { stroke: "var(--mui-palette-primary-main)" },
+          ...wire("variable-loop"),
           label: "for_each",
-          labelStyle: { fill: "var(--mui-palette-primary-main)", fontSize: 10 },
         });
       }
 
@@ -1151,10 +1157,8 @@ function AssemblyCanvasInner({ modules, providers, schematicPermissions }: Props
           sourceHandle: "provider",
           target: node.id,
           targetHandle: "in",
-          animated: false,
-          style: { stroke: "#d29922", strokeDasharray: "4 3" },
+          ...wire("provider"),
           label: localName,
-          labelStyle: { fill: "#d29922", fontSize: 10 },
         });
       }
     }
@@ -1255,6 +1259,19 @@ function AssemblyCanvasInner({ modules, providers, schematicPermissions }: Props
       changeVariableDefault,
     ],
   );
+
+  // Tidy layout arranges the canvas left to right by its wires, then fits the view once the new positions land.
+  const tidyLayout = useCallback(() => {
+    const positions = layoutTofuGraph(nodes, edges);
+    setNodes((current) => current.map((node) => (positions[node.id] ? { ...node, position: positions[node.id] } : node)));
+    pendingFitRef.current = true;
+  }, [nodes, edges, setNodes]);
+
+  useEffect(() => {
+    if (!pendingFitRef.current) return;
+    pendingFitRef.current = false;
+    fitView({ padding: 0.2, duration: 300 });
+  }, [nodes, fitView]);
 
   const onDragOver = useCallback((event: React.DragEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -1500,13 +1517,15 @@ function AssemblyCanvasInner({ modules, providers, schematicPermissions }: Props
           >
             {exporting ? "Validating…" : "Export"}
           </Button>
-        </Box>
-        <Box sx={{ px: 1.5, pb: 1.5 }}>
-          <SaveSchematicButton
-            assemblyKind="Tofu"
-            permissions={schematicPermissions ?? READ_ONLY_PERMISSIONS}
-            getDocument={() => serializeAssemblyDocument(nodes)}
-          />
+          {/* SaveSchematicButton renders nothing for read-only callers, so the empty row collapses. */}
+          <Box sx={{ gridColumn: "1 / -1", display: "flex", "&:empty": { display: "none" } }}>
+            <SaveSchematicButton
+              fullWidth
+              assemblyKind="Tofu"
+              permissions={schematicPermissions ?? READ_ONLY_PERMISSIONS}
+              getDocument={() => serializeAssemblyDocument(nodes)}
+            />
+          </Box>
         </Box>
       </Box>
 
@@ -1551,10 +1570,24 @@ function AssemblyCanvasInner({ modules, providers, schematicPermissions }: Props
         >
           {desktopMenuOpen ? <ChevronLeftIcon /> : <ChevronRightIcon />}
         </IconButton>
+        <Tooltip title="Tidy layout">
+          <Box component="span" sx={{ position: "absolute", top: 15, left: 15, zIndex: 5 }}>
+            <IconButton
+              size="small"
+              aria-label="Tidy layout"
+              onClick={tidyLayout}
+              disabled={nodes.length === 0}
+              sx={{ bgcolor: "background.paper", border: "1px solid", borderColor: "divider", borderRadius: "6px" }}
+            >
+              <AccountTreeOutlined fontSize="small" />
+            </IconButton>
+          </Box>
+        </Tooltip>
         <ReactFlow
           nodes={renderNodes}
           edges={edges}
           nodeTypes={nodeTypes}
+          edgeTypes={edgeTypes}
           onNodesChange={onNodesChange}
           onPaneClick={() => setResourceMenuOpen(false)}
           onNodeClick={() => setResourceMenuOpen(false)}

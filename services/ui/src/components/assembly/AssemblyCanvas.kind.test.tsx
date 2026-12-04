@@ -87,7 +87,7 @@ describe("AssemblyCanvas kind switch", () => {
     renderCanvas();
     fireEvent.click(screen.getByRole("button", { name: "Agent" }));
     await waitFor(() => expect(screen.getByTestId("agent-canvas-stub")).toBeTruthy());
-    fireEvent.click(screen.getByRole("button", { name: "Tofu" }));
+    fireEvent.click(screen.getByRole("button", { name: "IaC" }));
     await waitFor(() => expect(screen.getByTestId("reactflow")).toBeTruthy());
     expect(window.localStorage.getItem(ASSEMBLY_KIND_STORAGE_KEY)).toBe("tofu");
     expect(window.localStorage.getItem(TOFU_STORAGE_KEY)).toBe("[]");
@@ -95,7 +95,7 @@ describe("AssemblyCanvas kind switch", () => {
 
   it("ignores a re-click on the active kind so one canvas stays active", async () => {
     renderCanvas();
-    fireEvent.click(screen.getByRole("button", { name: "Tofu" }));
+    fireEvent.click(screen.getByRole("button", { name: "IaC" }));
     expect(screen.getByTestId("reactflow")).toBeTruthy();
     expect(screen.queryByTestId("agent-canvas-stub")).toBeNull();
     expect(window.localStorage.getItem(ASSEMBLY_KIND_STORAGE_KEY)).toBeNull();

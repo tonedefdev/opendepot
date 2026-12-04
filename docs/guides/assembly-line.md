@@ -30,6 +30,19 @@ Assembly Line turns a visual canvas into a portable OpenTofu root module:
 4. Choose `count` or `for_each` when a module should produce multiple instances.
 5. Export the validated `main.tf` and `variables.tf` files.
 
+Select **IaC** in the Assembly Line header to open this canvas. **Agent** switches to [agent assemblies](assembly-line-agents.md).
+
+Wires run from the value's source to the module that reads it, with an arrow at the module end. A wire takes the color of the handle it leaves, so wires from module outputs use the accent and wires from variables use the variable blue. Each wire has a label that names the input it sets:
+
+| Wire | Meaning |
+|------|---------|
+| Solid | A variable or module output sets a module input. |
+| Dashed | A value drives `count` or `for_each`. |
+| Grey | A provider configuration is bound to the module. |
+| Dashed red | The reference probably has the wrong type. |
+
+**Tidy layout** in the upper left of the canvas arranges the nodes from left to right in dependency order. Variables and providers come first, and each module sits to the right of everything it reads.
+
 ## Build a Root Module
 
 Module and provider nodes select an onboarded release. Export emits module releases as pessimistic constraints and provider releases as exact versions. Inputs and provider arguments render only when set on the canvas, so child-module and provider defaults stay in the child configuration.

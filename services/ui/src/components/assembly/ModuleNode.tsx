@@ -32,6 +32,7 @@ import InputsModal from "./InputsModal";
 import ProvidersModal from "./ProvidersModal";
 import FieldEditor from "./FieldEditor";
 import { areAssemblyNodePropsEqual } from "./nodeMemo";
+import { nodeShellCornersSx, sourceHandleStyle, targetHandleStyle } from "./connectors";
 
 export type { FieldValue, Multiplicity, ReferenceOption } from "./types";
 
@@ -214,7 +215,7 @@ function ModuleNode({ data }: NodeProps<ModuleNodeData>) {
           multiplicity.kind !== "for_each" && {
             "[data-mui-color-scheme='light'] &": { boxShadow: stackedCardShadowLight },
           }),
-        overflow: "hidden",
+        ...nodeShellCornersSx,
       }}
     >
       <Box sx={{ px: 1, py: 0.75, bgcolor: "action.hover" }}>
@@ -487,15 +488,7 @@ function ModuleNode({ data }: NodeProps<ModuleNodeData>) {
               position={Position.Left}
               id="in"
               isConnectable={false}
-              style={{
-                position: "absolute",
-                left: -4,
-                top: "50%",
-                transform: "translateY(-50%)",
-                width: 8,
-                height: 8,
-                opacity: 0,
-              }}
+              style={targetHandleStyle}
             />
             <Typography variant="caption" fontWeight={600}>
               Inputs ({variables.length})
@@ -574,7 +567,7 @@ function ModuleNode({ data }: NodeProps<ModuleNodeData>) {
             {visibleOutputs.map((o) => (
               <Box
                 key={o.name}
-                sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 0.5, px: 1, py: 0.375 }}
+                sx={{ position: "relative", display: "flex", alignItems: "center", gap: 0.5, px: 1, py: 0.375 }}
               >
                 <Tooltip title={renderTypeCompact(o.type)} placement="top">
                   <Typography variant="caption" noWrap>
@@ -586,15 +579,7 @@ function ModuleNode({ data }: NodeProps<ModuleNodeData>) {
                   position={Position.Right}
                   id={`out:${o.name}`}
                   isConnectable={false}
-                  style={{
-                    position: "relative",
-                    transform: "none",
-                    top: "auto",
-                    right: "auto",
-                    width: 8,
-                    height: 8,
-                    background: "var(--od-accent)",
-                  }}
+                  style={sourceHandleStyle("var(--od-assembly-module)")}
                 />
               </Box>
             ))}

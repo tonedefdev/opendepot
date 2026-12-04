@@ -3,9 +3,7 @@ description: "Use when: starting an OpenDepot feature, fix, or task end-to-end; 
 name: "OpenDepot Orchestrator"
 model: "Claude Haiku 5.5 (copilot)"
 reasoning-effort: high
-tools: [read, search, execute, agent, todo, vscode/memory]
-agents: ["OpenDepot Planner", "OpenDepot Developer", "OpenDepot Code Review", "OpenDepot Security Review", "OpenDepot Documentation"]
-argument-hint: "Feature, fix, or task to deliver end-to-end"
+tools: [read, search, execute, agent, todo, vscode/codebase]
 ---
 
 # Standing Rule: No Copilot Commit Attribution
@@ -39,7 +37,7 @@ The goal is focus, not gatekeeping. Review matters, but a finding is only worth 
 
 ## Scope Contract
 
-Once a plan exists, write `.session-memory/scope.md` with the memory tool:
+Once a plan exists, compile the scope contract in your session scratch space (the `files/` folder of the session state directory, never the repository). Then spawn a general-purpose subagent to write it to `.session-memory/scope-<feature-slug>.md`. Include the full contract text in that subagent's prompt. Tell the subagent to write the contract word for word, with no changes, additions, removals, or reformatting. Tell it to create only that one file, to stop without overwriting if the file already exists, and never to touch `.session-memory/scope.md`, which holds another feature's approved contract. After the subagent reports, verify the file with a read-only check (the title and the required headings are present) before showing the contract to the user:
 
 ```markdown
 # Scope Contract: <Feature Name>
@@ -77,7 +75,7 @@ Show the contract to the user and wait for confirmation before the Developer sta
 - Read `.session-memory/plan.md`. If there is no plan, delegate to the **OpenDepot Planner** and relay the user's answers to its questions.
 
 ### 2. Scope Contract
-Create `.session-memory/scope.md` as described above. Build the Execution Plan as a linear stack from each step's `Depends on` and `Files` fields. Each layer is one reviewable PR, and each layer's branch is based on the layer below it:
+Compile and write `.session-memory/scope-<feature-slug>.md` as described above, using a writer subagent. Build the Execution Plan as a linear stack from each step's `Depends on` and `Files` fields. Each layer is one reviewable PR, and each layer's branch is based on the layer below it:
 1. **Layers:** A step's layer is one more than the highest layer among its dependencies. Steps with no dependencies are layer 1. Group steps so each layer is a coherent change that depends only on lower layers.
 2. **Generated code:** Any step that changes API types or runs code generation (deepcopy, CRD YAML, Helm CRDs) gets its own layer. Generated output spans many files, so it cannot be mixed with other steps.
 3. **Branch names:** You devise every layer's branch name, using `<feature>/<NN>-<step-slug>` with a two-digit layer number, for example `agent-registry/01-api-types`. Record the root branch, which is the base for layer 1 (`main` unless the user says otherwise).
@@ -176,7 +174,7 @@ Status: Ready for the user to review. Open one PR per layer, with each PR's base
 ```
 
 ## Constraints
-- DO NOT edit, create, or delete source or documentation files. The only file you write is `.session-memory/scope.md`. You may request a configuration edit through a Developer when the user asks for one, but you must not make that edit yourself.
+- DO NOT edit, create, or delete source or documentation files. The feature's scope contract, `.session-memory/scope-<feature-slug>.md`, is written only by a subagent you spawn. You may request a configuration edit through a Developer when the user asks for one, but you must not make that edit yourself.
 - DO NOT push, open a PR, or approve a change for merge. Commits happen only in Developers' work. Layer branches are created only by `git switch -c` in Step 3.
 - DO NOT run `make test-e2e` or any Trivy scan yourself.
 - DO NOT ask the Developer to run the full `make test-e2e` during development. Require targeted tests for the changed paths, per `.github/skills/opendepot-testing/SKILL.md`.

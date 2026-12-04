@@ -26,7 +26,7 @@ A `retry` link has `maxIterations` from 1 to 10 and an `until` exit condition of
 
 ## Build a graph in the UI
 
-Open **Assembly Line** and select **Agent** in the header. The Agent canvas works like the Tofu canvas.
+Open **Assembly Line** and select **Agent** in the header. The Agent canvas works like the IaC canvas.
 
 1. Find a resource in the palette on the left. The palette has an **Agents**, a **Skills**, and an **MCP servers** section, and the search box filters all three.
 2. Drag the resource onto the canvas, or click it to place it in the next open spot. The first agent you add becomes the entry agent. To change the entry, select **Set as entry** on another agent.

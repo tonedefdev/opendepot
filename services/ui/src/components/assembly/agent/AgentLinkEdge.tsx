@@ -2,8 +2,8 @@
 
 import { memo } from "react";
 import { BaseEdge, EdgeLabelRenderer, getBezierPath, type EdgeProps } from "reactflow";
-import Box from "@mui/material/Box";
 import AutoAwesome from "@mui/icons-material/AutoAwesome";
+import { WIRE_COLOR, WIRE_DASH, WireArrowMarker, WireLabel, wireMarkerId, wireStrokeWidth } from "../connectors";
 import { linkSummary } from "./links";
 import type { AgentLink } from "./types";
 
@@ -30,8 +30,8 @@ function tourAnchor(link: AgentLink): string | undefined {
  * links only attach capabilities, so they stay neutral and the node icons say what is attached.
  */
 function strokeFor(link: AgentLink, hasError: boolean): string {
-  if (hasError) return "var(--mui-palette-error-main)";
-  return link.type === "delegates" || link.type === "retry" ? "var(--od-accent)" : "var(--od-kind-version)";
+  if (hasError) return WIRE_COLOR.error;
+  return link.type === "delegates" || link.type === "retry" ? WIRE_COLOR.accent : WIRE_COLOR.neutral;
 }
 
 function AgentLinkEdge({
@@ -63,24 +63,11 @@ function AgentLinkEdge({
   }
 
   const stroke = strokeFor(link, hasError);
-  const markerId = `agent-arrow-${id.replace(/[^\w-]/g, "_")}`;
+  const markerId = wireMarkerId(id);
 
   return (
     <>
-      <defs>
-        <marker
-          id={markerId}
-          viewBox="0 0 10 10"
-          refX="9"
-          refY="5"
-          markerWidth="9"
-          markerHeight="9"
-          markerUnits="userSpaceOnUse"
-          orient="auto-start-reverse"
-        >
-          <path d="M 0 0 L 10 5 L 0 10 z" style={{ fill: stroke }} />
-        </marker>
-      </defs>
+      <WireArrowMarker id={markerId} color={stroke} />
       <BaseEdge
         id={id}
         path={path}
@@ -88,47 +75,25 @@ function AgentLinkEdge({
         interactionWidth={20}
         style={{
           stroke,
-          strokeWidth: selected ? 2.5 : 1.5,
-          strokeDasharray: link.type === "retry" ? "6 4" : undefined,
+          strokeWidth: wireStrokeWidth(selected),
+          strokeDasharray: link.type === "retry" ? WIRE_DASH.loop : undefined,
         }}
       />
       <EdgeLabelRenderer>
-        <Box
-          component="button"
-          type="button"
-          className="nodrag nopan"
+        <WireLabel
+          x={labelX}
+          y={labelY}
+          selected={selected}
+          error={hasError}
           onClick={onSelect}
           aria-pressed={selected ? "true" : "false"}
           aria-label={`${link.type} link from ${fromName} to ${toName}`}
           data-testid={`agent-link-${link.id}`}
           data-tour={tourAnchor(link)}
-          style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }}
-          sx={{
-            position: "absolute",
-            pointerEvents: "all",
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 0.5,
-            px: 0.75,
-            py: 0.25,
-            borderRadius: 1,
-            border: "1px solid",
-            borderColor: hasError ? "error.main" : selected ? "var(--od-accent)" : "divider",
-            bgcolor: "background.paper",
-            color: hasError ? "error.main" : selected ? "text.primary" : "text.secondary",
-            font: "inherit",
-            fontSize: "0.6875rem",
-            fontWeight: 600,
-            lineHeight: 1.5,
-            whiteSpace: "nowrap",
-            cursor: "pointer",
-            "&:hover": { color: "text.primary", borderColor: hasError ? "error.main" : "text.secondary" },
-            "&:focus-visible": { outline: "2px solid var(--od-accent)", outlineOffset: 2 },
-          }}
         >
           {advised && <AutoAwesome aria-hidden sx={{ fontSize: 12 }} />}
           {linkSummary(link)}
-        </Box>
+        </WireLabel>
       </EdgeLabelRenderer>
     </>
   );

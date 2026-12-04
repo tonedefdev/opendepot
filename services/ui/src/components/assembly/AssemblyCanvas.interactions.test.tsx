@@ -21,6 +21,7 @@ const registry = vi.hoisted(() => ({
   modules: new Map<string, { id: string; data: ModuleNodeData }>(),
   variables: new Map<string, { id: string; data: VariableNodeData }>(),
   providers: new Map<string, { id: string; data: ProviderNodeData }>(),
+  fitView: vi.fn(() => true),
 }));
 
 // Minimal stand-in for React Flow that also exposes edges and the pane/node click handlers so the
@@ -33,6 +34,8 @@ vi.mock("reactflow", async (importOriginal) => {
   type StubEdge = {
     id: string;
     source: string;
+    type?: string;
+    animated?: boolean;
     label?: unknown;
     style?: { stroke?: string; strokeDasharray?: string };
   };
@@ -71,6 +74,8 @@ vi.mock("reactflow", async (importOriginal) => {
             "data-label": String(edge.label ?? ""),
             "data-stroke": edge.style?.stroke ?? "",
             "data-dash": edge.style?.strokeDasharray ?? "",
+            "data-type": edge.type ?? "",
+            "data-animated": String(edge.animated ?? false),
           }),
         ),
         ...nodes.map((node) => {
@@ -89,7 +94,10 @@ vi.mock("reactflow", async (importOriginal) => {
         { "data-testid": "minimap" },
         ...["module", "variable", "provider"].map((type) => nodeClassName({ type })),
       ),
-    useReactFlow: () => ({ screenToFlowPosition: ({ x, y }: { x: number; y: number }) => ({ x, y }) }),
+    useReactFlow: () => ({
+      screenToFlowPosition: ({ x, y }: { x: number; y: number }) => ({ x, y }),
+      fitView: registry.fitView,
+    }),
   };
 });
 
@@ -550,6 +558,19 @@ describe("AssemblyCanvas interactions", () => {
     });
   });
 
+  describe("tidy layout", () => {
+    it("is disabled on an empty canvas and fits the view after arranging the nodes", async () => {
+      renderCanvas();
+      const tidy = screen.getByRole("button", { name: "Tidy layout" });
+      expect(tidy.hasAttribute("disabled")).toBe(true);
+
+      await addLoadedModule("terraform-aws-vpc", "vpc");
+      registry.fitView.mockClear();
+      fireEvent.click(screen.getByRole("button", { name: "Tidy layout" }));
+      await waitFor(() => expect(registry.fitView).toHaveBeenCalledTimes(1));
+    });
+  });
+
   describe("wiring and edges", () => {
     it("draws reference, count, for_each, and provider edges with compatibility labels", async () => {
       renderCanvas();
@@ -630,7 +651,17 @@ describe("AssemblyCanvas interactions", () => {
       expect(labels).toContain("count");
       expect(labels).toContain("for_each");
       expect(labels).toContain("aws");
-      expect(screen.getAllByTestId("edge").some((edge) => edge.getAttribute("data-stroke") === "#f85149")).toBe(true);
+      expect(screen.getAllByTestId("edge").some((edge) => edge.getAttribute("data-stroke") === "var(--mui-palette-error-main)")).toBe(true);
+      // Wires take their source's color: module outputs use the accent and variables use the variable blue.
+      const strokeOf = (label: string) =>
+        screen.getAllByTestId("edge").find((edge) => edge.getAttribute("data-label") === label)?.getAttribute("data-stroke");
+      expect(strokeOf("cidr")).toBe("var(--od-accent)");
+      expect(strokeOf("label_name")).toBe("var(--od-assembly-variable)");
+      expect(strokeOf("for_each")).toBe("var(--od-assembly-variable)");
+      expect(strokeOf("aws")).toBe("var(--od-kind-version)");
+      // Every wire uses the shared connector edge, and none are animated.
+      expect(screen.getAllByTestId("edge").every((edge) => edge.getAttribute("data-type") === "wire")).toBe(true);
+      expect(screen.getAllByTestId("edge").some((edge) => edge.getAttribute("data-animated") === "true")).toBe(false);
     });
 
     it("reports references that point at a removed module and a missing for_each source", async () => {

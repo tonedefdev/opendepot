@@ -20,6 +20,7 @@ import type { ProviderSchemaBlock } from "@/lib/api";
 import ProviderConfigurationModal from "./ProviderConfigurationModal";
 import type { ProviderConfiguration, ReferenceOption } from "./types";
 import { areAssemblyNodePropsEqual } from "./nodeMemo";
+import { nodeShellCornersSx, sourceHandleStyle } from "./connectors";
 
 export interface ProviderNodeData {
   namespace: string;
@@ -48,7 +49,7 @@ function ProviderNode({ data }: NodeProps<ProviderNodeData>) {
   const providerDetailsHref = `/${encodeURIComponent(data.namespace)}/provider/${encodeURIComponent(data.name)}`;
 
   return (
-    <Box data-tour="provider-node" sx={{ width: 300, borderRadius: 2, border: "1px solid", borderColor: data.error || data.localNameError || data.aliasError || (data.diagnostics?.length ?? 0) > 0 ? "error.main" : "transparent", bgcolor: "background.paper", boxShadow: 3, overflow: "hidden" }}>
+    <Box data-tour="provider-node" sx={{ width: 300, borderRadius: 2, border: "1px solid", borderColor: data.error || data.localNameError || data.aliasError || (data.diagnostics?.length ?? 0) > 0 ? "error.main" : "transparent", bgcolor: "background.paper", boxShadow: 3, ...nodeShellCornersSx }}>
       <Box sx={{ px: 1, py: 0.75, bgcolor: "action.hover" }}>
         <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
           {hasProviderLogo(data.name) ? (
@@ -127,7 +128,7 @@ function ProviderNode({ data }: NodeProps<ProviderNodeData>) {
         }}
       >
         <Handle type="target" position={Position.Left} id="in" isConnectable={false} style={{ left: -4, width: 8, height: 8, opacity: 0 }} />
-        <Handle type="source" position={Position.Right} id="provider" isConnectable={false} style={{ right: -4, width: 8, height: 8, opacity: 0 }} />
+        <Handle type="source" position={Position.Right} id="provider" isConnectable={false} style={sourceHandleStyle("var(--mui-palette-warning-main)")} />
         <Typography variant="caption" fontWeight={600}>
           Configuration
         </Typography>

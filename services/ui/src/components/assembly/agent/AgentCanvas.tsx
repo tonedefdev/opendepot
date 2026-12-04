@@ -577,14 +577,16 @@ function AgentCanvasInner({ agents, skills, mcpServers, schematicPermissions }: 
           >
             Export
           </Button>
-        </Box>
-        <Box sx={{ px: 1.5, pb: 1.5 }}>
-          <SaveSchematicButton
-            assemblyKind="Agent"
-            permissions={schematicPermissions ?? READ_ONLY_PERMISSIONS}
-            getDocument={() => doc}
-            getTutorial={() => Boolean(doc.tutorial)}
-          />
+          {/* SaveSchematicButton renders nothing for read-only callers, so the empty row collapses. */}
+          <Box sx={{ gridColumn: "1 / -1", display: "flex", "&:empty": { display: "none" } }}>
+            <SaveSchematicButton
+              fullWidth
+              assemblyKind="Agent"
+              permissions={schematicPermissions ?? READ_ONLY_PERMISSIONS}
+              getDocument={() => doc}
+              getTutorial={() => Boolean(doc.tutorial)}
+            />
+          </Box>
         </Box>
       </Box>
 

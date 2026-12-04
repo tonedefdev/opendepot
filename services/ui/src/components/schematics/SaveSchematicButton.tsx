@@ -14,6 +14,8 @@ export interface SaveSchematicButtonProps {
   getDocument: () => unknown;
   /** Reads the current tutorial flag at click time (Agent canvas only). */
   getTutorial?: () => boolean;
+  /** Stretches the button to fill its container, for canvas footers that lay actions out on a grid. */
+  fullWidth?: boolean;
 }
 
 /**
@@ -21,7 +23,7 @@ export interface SaveSchematicButtonProps {
  * Renders nothing unless the caller can write. Permissions are resolved on the server
  * and passed down, so the canvas never exposes write actions it cannot honour.
  */
-export function SaveSchematicButton({ assemblyKind, permissions, getDocument, getTutorial }: SaveSchematicButtonProps) {
+export function SaveSchematicButton({ assemblyKind, permissions, getDocument, getTutorial, fullWidth }: SaveSchematicButtonProps) {
   const [dialogOpen, setDialogOpen] = React.useState(false);
   const [document, setDocument] = React.useState<unknown>(null);
   const [tutorial, setTutorial] = React.useState(false);
@@ -35,6 +37,7 @@ export function SaveSchematicButton({ assemblyKind, permissions, getDocument, ge
       <Button
         color="primary"
         size="small"
+        fullWidth={fullWidth}
         startIcon={<SaveIcon />}
         data-tour="save-schematic"
         onClick={() => {
