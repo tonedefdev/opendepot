@@ -74,12 +74,12 @@ func (a *app) routeCommand(assembly, format string) (string, error) {
 		hookOwnedPrefix, assembly, m.Digest, root, format), nil
 }
 
-// hookRoot returns the entry agent of the graph: the single agent with no incoming delegates or retry link. Any other
-// count is an error, because the route would have no caller for a payload that carries no agent identity.
+// hookRoot returns the entry agent: the single agent with no incoming delegates link. Retry links are back-edges,
+// not entry points. Any other count is an error, because the route would have no caller for a payload that carries no agent identity.
 func hookRoot(g agentassembly.Document) (string, error) {
 	called := map[string]bool{}
 	for _, l := range g.Links {
-		if l.Type == agentassembly.LinkDelegates || l.Type == agentassembly.LinkRetry {
+		if l.Type == agentassembly.LinkDelegates {
 			called[l.To] = true
 		}
 	}
@@ -92,7 +92,7 @@ func hookRoot(g agentassembly.Document) (string, error) {
 	}
 
 	if len(roots) != 1 {
-		return "", fmt.Errorf("found %d agents with no incoming delegates or retry link, want exactly 1 root agent", len(roots))
+		return "", fmt.Errorf("found %d agents with no incoming delegates link, want exactly 1 root agent", len(roots))
 	}
 
 	return roots[0], nil

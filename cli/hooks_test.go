@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tonedefdev/opendepot/pkg/agentassembly"
 )
 
 const testHookDigest = "sha256:abc123"
@@ -101,7 +103,7 @@ func TestRouteCommandDerivesRootFromGraph(t *testing.T) {
 	dir := t.TempDir()
 	body := `{"digest":"` + testHookDigest + `","graph":{` +
 		`"nodes":[{"id":"a","kind":"agent"},{"id":"b","kind":"agent"},{"id":"c","kind":"agent"},{"id":"s","kind":"skill"}],` +
-		`"links":[{"id":"l1","from":"a","to":"b","type":"delegates"},{"id":"l2","from":"b","to":"c","type":"retry"},{"id":"l3","from":"a","to":"s","type":"uses"}]}}`
+		`"links":[{"id":"l1","from":"a","to":"b","type":"delegates"},{"id":"l2","from":"b","to":"a","type":"retry"},{"id":"l3","from":"a","to":"s","type":"uses"},{"id":"l4","from":"b","to":"c","type":"delegates"}]}}`
 	writeRouteAssembly(t, dir, body)
 
 	cmd, err := (&app{dir: dir}).routeCommand("assembly.json", routeFormatClaude)
@@ -143,6 +145,79 @@ func TestRouteCommandRejectsAmbiguousOrUnsafeRoot(t *testing.T) {
 
 			if _, err := (&app{dir: dir}).routeCommand("assembly.json", routeFormatClaude); err == nil {
 				t.Fatal("routeCommand succeeded, want an error")
+			}
+		})
+	}
+}
+
+func TestHookRootCountsOnlyDelegatesLinks(t *testing.T) {
+	agents := func(ids ...string) []agentassembly.Node {
+		nodes := make([]agentassembly.Node, 0, len(ids))
+		for _, id := range ids {
+			nodes = append(nodes, agentassembly.Node{ID: id, Kind: agentassembly.KindAgent})
+		}
+
+		return nodes
+	}
+
+	for _, tc := range []struct {
+		name    string
+		graph   agentassembly.Document
+		want    string
+		wantErr string
+	}{
+		{
+			name: "delegate with retry back-edge resolves the entry agent",
+			graph: agentassembly.Document{
+				Nodes: agents("planner", "worker"),
+				Links: []agentassembly.Link{
+					{ID: "l1", From: "planner", To: "worker", Type: agentassembly.LinkDelegates},
+					{ID: "l2", From: "worker", To: "planner", Type: agentassembly.LinkRetry},
+				},
+			},
+			want: "planner",
+		},
+		{
+			name: "retry link alone does not make an agent a non-root",
+			graph: agentassembly.Document{
+				Nodes: agents("a", "b"),
+				Links: []agentassembly.Link{{ID: "l1", From: "a", To: "b", Type: agentassembly.LinkRetry}},
+			},
+			wantErr: "found 2 agents",
+		},
+		{
+			name: "delegates cycle with no entry agent is a zero-root error",
+			graph: agentassembly.Document{
+				Nodes: agents("a", "b"),
+				Links: []agentassembly.Link{
+					{ID: "l1", From: "a", To: "b", Type: agentassembly.LinkDelegates},
+					{ID: "l2", From: "b", To: "a", Type: agentassembly.LinkDelegates},
+				},
+			},
+			wantErr: "found 0 agents",
+		},
+		{
+			name:    "two agents with no links are ambiguous",
+			graph:   agentassembly.Document{Nodes: agents("a", "b")},
+			wantErr: "found 2 agents",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := hookRoot(tc.graph)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("hookRoot error = %v, want one containing %q", err, tc.wantErr)
+				}
+
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("hookRoot: %v", err)
+			}
+
+			if got != tc.want {
+				t.Fatalf("hookRoot = %q, want %q", got, tc.want)
 			}
 		})
 	}
