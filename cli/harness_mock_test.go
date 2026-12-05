@@ -3,85 +3,72 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 )
 
-// hookRouteCommands returns every OpenDepot route handler command in the hook file at path.
-func hookRouteCommands(t *testing.T, path string) []string {
-	t.Helper()
-	var root any
-	if err := json.Unmarshal([]byte(readFile(t, path)), &root); err != nil {
-		t.Fatalf("parse %s: %v", path, err)
-	}
-
-	var commands []string
-	var walk func(v any)
-	walk = func(v any) {
-		switch x := v.(type) {
-		case map[string]any:
-			for _, child := range x {
-				walk(child)
-			}
-		case []any:
-			for _, child := range x {
-				walk(child)
-			}
-		case string:
-			if strings.HasPrefix(x, hookOwnedPrefix) {
-				commands = append(commands, x)
-			}
-		}
-	}
-
-	walk(root)
-	return commands
-}
-
-// routeArgs returns the flags of a hook route command, without the leading command words.
-func routeArgs(command string) []string {
-	return strings.Fields(strings.TrimPrefix(command, hookOwnedPrefix))
-}
-
-// undeclaredRouteArgs retargets the hand-off to the notes node and drops the link ID, so no delegates or retry link
-// covers it.
-func undeclaredRouteArgs(args []string) []string {
-	var out []string
-	for i := 0; i < len(args); i++ {
-		switch args[i] {
-		case "--link":
-			i++
-		case "--to":
-			out = append(out, "--to", "notes")
-			i++
-		default:
-			out = append(out, args[i])
-		}
-	}
-
-	return out
-}
-
-// runHookRoute runs one hook route command in process, the way the platform runs the hook, and returns the exit
-// code and the output.
-func runHookRoute(t *testing.T, args []string) (int, string) {
-	t.Helper()
-	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
-	code := routeExitAllow
-	a := &app{out: stdout, errOut: stderr, exit: func(c int) { code = c }}
-	cmd := assemblyRouteCommand(a)
-	cmd.SetArgs(append(args, "--state", filepath.Join(t.TempDir(), "state.json")))
-	if err := cmd.Execute(); err != nil {
-		t.Fatalf("route %v: %v", args, err)
-	}
-
-	return code, stdout.String() + stderr.String()
+// harnessRouteCases are the five hook harnesses. Each payload is a tool call in the shape that the harness sends to
+// its hook, as assembly_route.go reads it. The Claude and Codex payloads are UNVERIFIED LIVE.
+var harnessRouteCases = []roundTripCase{
+	{
+		target:     "copilot",
+		planner:    ".github/agents/planner.agent.md",
+		worker:     ".github/agents/worker.agent.md",
+		hook:       ".github/hooks/opendepot.json",
+		format:     routeFormatCopilot,
+		delegate:   `{"toolName":"task","toolArgs":{"agent_type":"worker"}}`,
+		rogue:      `{"toolName":"task","toolArgs":{"agent_type":"rogue"}}`,
+		skill:      `{"toolName":"skill","toolArgs":{"skill":"notes"}}`,
+		rogueSkill: `{"toolName":"skill","toolArgs":{"skill":"rogue-skill"}}`,
+	},
+	{
+		target:     "claude",
+		planner:    ".claude/agents/planner.md",
+		worker:     ".claude/agents/worker.md",
+		hook:       ".claude/settings.json",
+		format:     routeFormatClaude,
+		delegate:   `{"tool_name":"Task","tool_input":{"subagent_type":"worker"}}`,
+		rogue:      `{"tool_name":"Task","tool_input":{"subagent_type":"rogue"}}`,
+		skill:      `{"tool_name":"Skill","tool_input":{"skill":"notes"}}`,
+		rogueSkill: `{"tool_name":"Skill","tool_input":{"skill":"rogue-skill"}}`,
+	},
+	{
+		target:     "codex",
+		planner:    ".codex/agents/planner.toml",
+		worker:     ".codex/agents/worker.toml",
+		hook:       ".codex/hooks.json",
+		format:     routeFormatClaude,
+		delegate:   `{"tool_name":"Agent","tool_input":{"subagent_type":"worker"}}`,
+		rogue:      `{"tool_name":"Agent","tool_input":{"subagent_type":"rogue"}}`,
+		skill:      `{"tool_name":"Skill","tool_input":{"skill":"notes"}}`,
+		rogueSkill: `{"tool_name":"Skill","tool_input":{"skill":"rogue-skill"}}`,
+	},
+	{
+		target:   "grok",
+		planner:  ".grok/agents/planner.md",
+		worker:   ".grok/agents/worker.md",
+		hook:     ".grok/hooks/opendepot.json",
+		format:   routeFormatGrok,
+		delegate: `{"tool_name":"spawn_subagent","tool_input":{"subagent_type":"worker"}}`,
+		rogue:    `{"tool_name":"spawn_subagent","tool_input":{"subagent_type":"rogue"}}`,
+	},
+	{
+		target:     "antigravity",
+		planner:    ".agents/agents/planner.md",
+		worker:     ".agents/agents/worker.md",
+		hook:       ".agents/hooks.json",
+		format:     routeFormatGrok,
+		delegate:   `{"toolCall":{"name":"invoke_subagent","args":{"TypeName":"worker"}}}`,
+		rogue:      `{"toolCall":{"name":"invoke_subagent","args":{"TypeName":"rogue"}}}`,
+		skill:      `{"toolCall":{"name":"read_file","args":{"Path":"/tmp/x/.agents/skills/notes/SKILL.md"}}}`,
+		rogueSkill: `{"toolCall":{"name":"read_file","args":{"Path":"/tmp/x/.agents/skills/rogue-skill/SKILL.md"}}}`,
+	},
 }
 
 // assertDenyJSON checks that out is the deny decision in the JSON shape of format, with nothing else in it.
@@ -136,14 +123,11 @@ func assertDenyJSON(t *testing.T, format, out string) {
 	}
 }
 
-// TestLiveHarnessMockHookRoute applies each harness's golden single-harness ZIP, then runs every route command that
-// its hook file wrote. The declared hand-off is allowed, and the undeclared hand-off is denied in the harness format.
+// TestLiveHarnessMockHookRoute applies each harness's golden single-harness ZIP and routes the payloads that the
+// harness sends to the hook file that apply wrote. The declared delegation and skill are allowed with no output. The
+// undeclared ones are denied with the harness deny JSON on stdout, and the exit code is 0.
 func TestLiveHarnessMockHookRoute(t *testing.T) {
-	for _, tc := range roundTripCases() {
-		if tc.hook == "" {
-			continue
-		}
-
+	for _, tc := range harnessRouteCases {
 		t.Run(tc.target, func(t *testing.T) {
 			isolateHome(t)
 			dir := t.TempDir()
@@ -157,39 +141,61 @@ func TestLiveHarnessMockHookRoute(t *testing.T) {
 				t.Fatalf("apply: %v", err)
 			}
 
-			t.Chdir(dir)
-			commands := hookRouteCommands(t, filepath.Join(dir, tc.hook))
-			if len(commands) == 0 {
-				t.Fatalf("hook %s has no OpenDepot route handler", tc.hook)
+			hook := hookRoute(t, filepath.Join(dir, tc.hook))
+			if hook["--format"] != tc.format {
+				t.Fatalf("hook format %q, want %q", hook["--format"], tc.format)
 			}
 
-			for _, command := range commands {
-				args := routeArgs(command)
-				if !slices.Contains(args, tc.format) {
-					t.Fatalf("hook command %q does not use format %s", command, tc.format)
-				}
+			stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+			a.out, a.errOut = stdout, stderr
+			state := filepath.Join(t.TempDir(), "state.json")
+			route := func(payload string) (int, error) {
+				a.in = bufio.NewReader(strings.NewReader(payload))
+				stdout.Reset()
+				stderr.Reset()
+				return a.runAssemblyRoute(context.Background(), routeOptions{
+					assembly: filepath.Join(dir, hook["--assembly"]),
+					digest:   hook["--digest"],
+					root:     hook["--root"],
+					state:    state,
+					format:   hook["--format"],
+				})
+			}
 
-				if code, out := runHookRoute(t, slices.Clone(args)); code != routeExitAllow || out != "" {
-					t.Fatalf("declared handoff: exit %d, output %q; want exit 0 and no output", code, out)
-				}
+			checks := []routeCheck{
+				{name: "delegation to worker", payload: tc.delegate},
+				{name: "delegation to undeclared agent", payload: tc.rogue, deny: true},
+			}
 
-				code, out := runHookRoute(t, undeclaredRouteArgs(args))
-				if code != routeExitDeny {
-					t.Fatalf("undeclared handoff: exit %d, output %q; want exit 2", code, out)
-				}
+			if tc.skill != "" {
+				checks = append(checks,
+					routeCheck{name: "declared skill", payload: tc.skill},
+					routeCheck{name: "undeclared skill", payload: tc.rogueSkill, deny: true},
+				)
+			}
 
-				if tc.format == routeFormatText {
-					if !strings.Contains(out, tc.denyMarker) {
-						t.Fatalf("undeclared handoff: output %q; want %q", out, tc.denyMarker)
+			for _, c := range checks {
+				t.Run(c.name, func(t *testing.T) {
+					code, err := route(c.payload)
+					if err != nil {
+						t.Fatal(err)
 					}
 
-					continue
-				}
+					out := stdout.String() + stderr.String()
+					if !c.deny {
+						if code != routeExitAllow || out != "" {
+							t.Fatalf("exit %d, output %q; want exit %d and no output", code, out, routeExitAllow)
+						}
 
-				assertDenyJSON(t, tc.format, out)
-				if !strings.Contains(out, tc.denyMarker) {
-					t.Fatalf("undeclared handoff: output %q; want %q", out, tc.denyMarker)
-				}
+						return
+					}
+
+					if code != routeExitAllow || stderr.Len() != 0 {
+						t.Fatalf("exit %d, output %q; want exit %d with the deny JSON on stdout", code, out, routeExitAllow)
+					}
+
+					assertDenyJSON(t, tc.format, stdout.String())
+				})
 			}
 		})
 	}
