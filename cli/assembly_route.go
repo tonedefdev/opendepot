@@ -23,19 +23,20 @@ const (
 	routeExitDeny  = 2
 	routeExitError = 1
 
-	defaultRouteState    = ".opendepot/assembly-state.json"
-	maxRouteSummary      = 4 << 10
-	routeJevTimeout      = 3 * time.Second
-	maxRouteStateBytes   = 1 << 20
-	maxRouteHandoffBody  = 1 << 20
-	maxRoutePayloadBytes = 1 << 20
-	routeFormatText      = "text"
-	routeFormatCopilot   = "copilot-hook"
-	routeFormatClaude    = "claude-hook"
-	routeFormatGrok      = "grok-hook"
-	routeJevStopCode     = "jev_stop"
-	routeCodePayload     = "hook_payload"
-	routeCodeError       = "route_error"
+	defaultRouteState      = ".opendepot/assembly-state.json"
+	maxRouteSummary        = 4 << 10
+	routeJevTimeout        = 3 * time.Second
+	maxRouteStateBytes     = 1 << 20
+	maxRouteHandoffBody    = 1 << 20
+	maxRoutePayloadBytes   = 1 << 20
+	routeFormatText        = "text"
+	routeFormatCopilot     = "copilot-hook"
+	routeFormatClaude      = "claude-hook"
+	routeFormatGrok        = "grok-hook"
+	routeFormatAntigravity = "antigravity-hook"
+	routeJevStopCode       = "jev_stop"
+	routeCodePayload       = "hook_payload"
+	routeCodeError         = "route_error"
 )
 
 type routeOptions struct {
@@ -70,8 +71,8 @@ type routeHarness struct {
 	fileArg    string
 }
 
-// routeHarnesses maps each hook format to its payload fields. The grok-hook format also reads Antigravity payloads,
-// which nest the tool name and arguments under toolCall.
+// routeHarnesses maps each hook format to its payload fields. Each format reads its own file argument: Grok's read_file
+// carries the path in tool_input.target_file, and Antigravity's carries it in toolCall.args.Path.
 var routeHarnesses = map[string]routeHarness{
 	routeFormatCopilot: {
 		tool: "toolName", args: "toolArgs", caller: "agentType",
@@ -84,8 +85,13 @@ var routeHarnesses = map[string]routeHarness{
 		skill:      "Skill", skillArg: "skill",
 	},
 	routeFormatGrok: {
+		tool: "tool_name", args: "tool_input",
+		delegation: map[string]string{"spawn_subagent": "subagent_type"},
+		fileTool:   "read_file", fileArg: "target_file",
+	},
+	routeFormatAntigravity: {
 		tool: "tool_name", args: "tool_input", nestedCall: true,
-		delegation: map[string]string{"spawn_subagent": "subagent_type", "invoke_subagent": "TypeName"},
+		delegation: map[string]string{"invoke_subagent": "TypeName"},
 		fileTool:   "read_file", fileArg: "Path",
 	},
 }
@@ -160,7 +166,7 @@ func assemblyRouteCommand(a *app) *cobra.Command {
 	cmd.Flags().BoolVar(&opts.jev, "jev", false, "ask the registry for a live stop-retrying decision; unreachable registries fall back to the saved decision")
 	cmd.Flags().StringVar(&opts.registry, "registry", "", "registry host for --jev; defaults to the project registry")
 	cmd.Flags().StringVar(&opts.summaryFile, "summary-file", "", "file with a hand-off summary sent with --jev (first 4 KiB only)")
-	cmd.Flags().StringVar(&opts.format, "format", routeFormatText, "deny output: text (stderr, exit 2), or copilot-hook, claude-hook, grok-hook (JSON on stdout, exit 0); hook formats read the tool payload from stdin")
+	cmd.Flags().StringVar(&opts.format, "format", routeFormatText, "deny output: text (stderr, exit 2), or copilot-hook, claude-hook, grok-hook, antigravity-hook (JSON on stdout, exit 0); hook formats read the tool payload from stdin")
 	cmd.Flags().StringVar(&opts.digest, "digest", "", "assembly digest recorded at apply; a different digest denies with reason digest_mismatch; empty skips the check for text and denies for hook formats")
 
 	_ = cmd.MarkFlagRequired("assembly")
@@ -178,7 +184,7 @@ func routeIsHook(format string) bool {
 // and the caller should exit 1.
 func (a *app) runAssemblyRoute(ctx context.Context, opts routeOptions) (int, error) {
 	switch opts.format {
-	case routeFormatText, routeFormatCopilot, routeFormatClaude, routeFormatGrok:
+	case routeFormatText, routeFormatCopilot, routeFormatClaude, routeFormatGrok, routeFormatAntigravity:
 	default:
 		return routeExitError, fmt.Errorf("assembly route: unknown --format %q", opts.format)
 	}
@@ -280,7 +286,7 @@ func (a *app) routeDeny(format, reason, code string) (int, error) {
 		}); err != nil {
 			return routeExitError, err
 		}
-	case routeFormatGrok:
+	case routeFormatGrok, routeFormatAntigravity:
 		enc := json.NewEncoder(a.out)
 		if err := enc.Encode(map[string]string{"decision": "deny", "reason": reason}); err != nil {
 			return routeExitError, err

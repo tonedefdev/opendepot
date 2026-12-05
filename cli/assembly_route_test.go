@@ -246,30 +246,52 @@ func TestRouteGrokHookDenyJSON(t *testing.T) {
 	}
 }
 
-func TestRouteGrokDelegationDenyJSON(t *testing.T) {
-	stdins := []string{
-		`{"tool_name":"spawn_subagent","tool_input":{"description":"d","prompt":"p","subagent_type":"rogue","background":false}}`,
-		`{"toolCall":{"name":"invoke_subagent","args":{"Prompt":"p","Role":"r","TypeName":"rogue"}}}`,
+func TestRouteAntigravityHookDenyJSON(t *testing.T) {
+	a := routeApp(t)
+	opts := routeOpts(t, writeAssembly(t, routeDoc()), routeWorker, routeNotes)
+	opts.format = routeFormatAntigravity
+	code, err := a.runAssemblyRoute(context.Background(), opts)
+	if err != nil || code != routeExitAllow {
+		t.Fatalf("code = %d, err = %v", code, err)
 	}
 
-	for _, stdin := range stdins {
+	var got map[string]string
+	if err := json.Unmarshal(a.out.(*bytes.Buffer).Bytes(), &got); err != nil {
+		t.Fatalf("stdout is not JSON: %v", err)
+	}
+
+	if got["decision"] != "deny" || got["reason"] == "" {
+		t.Fatalf("unexpected antigravity hook output %v", got)
+	}
+}
+
+func TestRouteGrokDelegationDenyJSON(t *testing.T) {
+	tests := []struct {
+		format string
+		stdin  string
+	}{
+		{routeFormatGrok, `{"tool_name":"spawn_subagent","tool_input":{"description":"d","prompt":"p","subagent_type":"rogue","background":false}}`},
+		{routeFormatAntigravity, `{"toolCall":{"name":"invoke_subagent","args":{"Prompt":"p","Role":"r","TypeName":"rogue"}}}`},
+	}
+
+	for _, tt := range tests {
 		a := routeApp(t)
-		a.in = bufio.NewReader(strings.NewReader(stdin))
+		a.in = bufio.NewReader(strings.NewReader(tt.stdin))
 		opts := routeOpts(t, writeAssembly(t, routeDoc()), "", "")
-		opts.format = routeFormatGrok
+		opts.format = tt.format
 		opts.root = routePlanner
 		code, err := a.runAssemblyRoute(context.Background(), opts)
 		if err != nil || code != routeExitAllow {
-			t.Fatalf("stdin %s: code = %d, err = %v", stdin, code, err)
+			t.Fatalf("stdin %s: code = %d, err = %v", tt.stdin, code, err)
 		}
 
 		var got map[string]string
 		if err := json.Unmarshal(a.out.(*bytes.Buffer).Bytes(), &got); err != nil {
-			t.Fatalf("stdin %s: stdout is not JSON: %v", stdin, err)
+			t.Fatalf("stdin %s: stdout is not JSON: %v", tt.stdin, err)
 		}
 
 		if got["decision"] != "deny" || !strings.Contains(got["reason"], "rogue") {
-			t.Fatalf("stdin %s: unexpected grok hook output %v", stdin, got)
+			t.Fatalf("stdin %s: unexpected grok hook output %v", tt.stdin, got)
 		}
 	}
 }
@@ -609,14 +631,14 @@ func TestRouteHookPayloadDecisions(t *testing.T) {
 		},
 		{
 			name:     "antigravity invoke_subagent declared delegation from root is allowed",
-			format:   routeFormatGrok,
+			format:   routeFormatAntigravity,
 			root:     routePlanner,
 			stdin:    `{"toolCall":{"name":"invoke_subagent","args":{"Prompt":"p","Role":"r","TypeName":"worker"}}}`,
 			wantCode: routeExitAllow,
 		},
 		{
 			name:       "antigravity invoke_subagent undeclared delegation is denied and names target",
-			format:     routeFormatGrok,
+			format:     routeFormatAntigravity,
 			root:       routePlanner,
 			stdin:      `{"toolCall":{"name":"invoke_subagent","args":{"Prompt":"p","Role":"r","TypeName":"rogue"}}}`,
 			wantCode:   routeExitAllow,
@@ -624,7 +646,7 @@ func TestRouteHookPayloadDecisions(t *testing.T) {
 		},
 		{
 			name:       "antigravity invoke_subagent TypeName self is denied when no agent is named self",
-			format:     routeFormatGrok,
+			format:     routeFormatAntigravity,
 			root:       routePlanner,
 			stdin:      `{"toolCall":{"name":"invoke_subagent","args":{"Prompt":"p","Role":"r","TypeName":"self"}}}`,
 			wantCode:   routeExitAllow,
@@ -632,7 +654,7 @@ func TestRouteHookPayloadDecisions(t *testing.T) {
 		},
 		{
 			name:       "antigravity invoke_subagent without TypeName is denied",
-			format:     routeFormatGrok,
+			format:     routeFormatAntigravity,
 			root:       routePlanner,
 			stdin:      `{"toolCall":{"name":"invoke_subagent","args":{"Prompt":"p","Role":"r"}}}`,
 			wantCode:   routeExitAllow,
@@ -640,14 +662,14 @@ func TestRouteHookPayloadDecisions(t *testing.T) {
 		},
 		{
 			name:     "antigravity read_file of a declared skill from root is allowed",
-			format:   routeFormatGrok,
+			format:   routeFormatAntigravity,
 			root:     routePlanner,
 			stdin:    `{"toolCall":{"name":"read_file","args":{"Path":"/work/.agents/skills/notes/SKILL.md"}}}`,
 			wantCode: routeExitAllow,
 		},
 		{
 			name:       "antigravity read_file of an undeclared skill is denied and names skill and caller",
-			format:     routeFormatGrok,
+			format:     routeFormatAntigravity,
 			root:       routePlanner,
 			stdin:      `{"toolCall":{"name":"read_file","args":{"Path":"/work/.agents/skills/secrets/SKILL.md"}}}`,
 			wantCode:   routeExitAllow,
@@ -655,49 +677,49 @@ func TestRouteHookPayloadDecisions(t *testing.T) {
 		},
 		{
 			name:     "antigravity ordinary read_file passes through",
-			format:   routeFormatGrok,
+			format:   routeFormatAntigravity,
 			root:     routePlanner,
 			stdin:    `{"toolCall":{"name":"read_file","args":{"Path":"/work/README.md"}}}`,
 			wantCode: routeExitAllow,
 		},
 		{
 			name:     "antigravity read_file without a path passes through",
-			format:   routeFormatGrok,
+			format:   routeFormatAntigravity,
 			root:     routePlanner,
 			stdin:    `{"toolCall":{"name":"read_file","args":{}}}`,
 			wantCode: routeExitAllow,
 		},
 		{
 			name:     "antigravity read_file of a non-SKILL.md file under .agents/skills passes through",
-			format:   routeFormatGrok,
+			format:   routeFormatAntigravity,
 			root:     routePlanner,
 			stdin:    `{"toolCall":{"name":"read_file","args":{"Path":"/work/.agents/skills/secrets/notes.md"}}}`,
 			wantCode: routeExitAllow,
 		},
 		{
 			name:     "antigravity read_file of SKILL.md.txt under .agents/skills passes through",
-			format:   routeFormatGrok,
+			format:   routeFormatAntigravity,
 			root:     routePlanner,
 			stdin:    `{"toolCall":{"name":"read_file","args":{"Path":"/work/.agents/skills/secrets/SKILL.md.txt"}}}`,
 			wantCode: routeExitAllow,
 		},
 		{
 			name:     "antigravity read_file of a SKILL.md outside .agents/skills passes through",
-			format:   routeFormatGrok,
+			format:   routeFormatAntigravity,
 			root:     routePlanner,
 			stdin:    `{"toolCall":{"name":"read_file","args":{"Path":"/work/docs/secrets/SKILL.md"}}}`,
 			wantCode: routeExitAllow,
 		},
 		{
 			name:     "antigravity read_file under a folder that only starts with skills passes through",
-			format:   routeFormatGrok,
+			format:   routeFormatAntigravity,
 			root:     routePlanner,
 			stdin:    `{"toolCall":{"name":"read_file","args":{"Path":"/work/.agents/skills-old/secrets/SKILL.md"}}}`,
 			wantCode: routeExitAllow,
 		},
 		{
 			name:     "antigravity read_file under a dotted prefix to .agents passes through",
-			format:   routeFormatGrok,
+			format:   routeFormatAntigravity,
 			root:     routePlanner,
 			stdin:    `{"toolCall":{"name":"read_file","args":{"Path":"/work/x.agents/skills/secrets/SKILL.md"}}}`,
 			wantCode: routeExitAllow,
@@ -706,14 +728,14 @@ func TestRouteHookPayloadDecisions(t *testing.T) {
 			name:     "grok read_file of a declared skill under .grok/skills from root is allowed",
 			format:   routeFormatGrok,
 			root:     routePlanner,
-			stdin:    `{"tool_name":"read_file","tool_input":{"Path":"/work/.grok/skills/notes/SKILL.md"}}`,
+			stdin:    `{"tool_name":"read_file","tool_input":{"target_file":"/work/.grok/skills/notes/SKILL.md"}}`,
 			wantCode: routeExitAllow,
 		},
 		{
 			name:       "grok read_file of an undeclared skill under .grok/skills is denied and names skill and caller",
 			format:     routeFormatGrok,
 			root:       routePlanner,
-			stdin:      `{"tool_name":"read_file","tool_input":{"Path":"/work/.grok/skills/secrets/SKILL.md"}}`,
+			stdin:      `{"tool_name":"read_file","tool_input":{"target_file":"/work/.grok/skills/secrets/SKILL.md"}}`,
 			wantCode:   routeExitAllow,
 			wantReason: []string{"secrets", "planner"},
 		},
@@ -721,14 +743,21 @@ func TestRouteHookPayloadDecisions(t *testing.T) {
 			name:     "grok read_file of a non-SKILL.md file under .grok/skills passes through",
 			format:   routeFormatGrok,
 			root:     routePlanner,
-			stdin:    `{"tool_name":"read_file","tool_input":{"Path":"/work/.grok/skills/secrets/notes.md"}}`,
+			stdin:    `{"tool_name":"read_file","tool_input":{"target_file":"/work/.grok/skills/secrets/notes.md"}}`,
 			wantCode: routeExitAllow,
 		},
 		{
 			name:     "grok read_file of a SKILL.md under .grok/skills-old passes through",
 			format:   routeFormatGrok,
 			root:     routePlanner,
-			stdin:    `{"tool_name":"read_file","tool_input":{"Path":"/work/.grok/skills-old/secrets/SKILL.md"}}`,
+			stdin:    `{"tool_name":"read_file","tool_input":{"target_file":"/work/.grok/skills-old/secrets/SKILL.md"}}`,
+			wantCode: routeExitAllow,
+		},
+		{
+			name:     "grok read_file with only a toolCall Path passes through because grok reads tool_input.target_file",
+			format:   routeFormatGrok,
+			root:     routePlanner,
+			stdin:    `{"tool_name":"read_file","toolCall":{"name":"read_file","args":{"Path":"/work/.grok/skills/secrets/SKILL.md"}}}`,
 			wantCode: routeExitAllow,
 		},
 	}
