@@ -198,7 +198,7 @@ func TestRouteCopilotHookDenyJSON(t *testing.T) {
 	opts := routeOpts(t, writeAssembly(t, routeDoc()), routeWorker, routeNotes)
 	opts.format = routeFormatCopilot
 	code, err := a.runAssemblyRoute(context.Background(), opts)
-	if err != nil || code != routeExitDeny {
+	if err != nil || code != routeExitAllow {
 		t.Fatalf("code = %d, err = %v", code, err)
 	}
 
@@ -217,7 +217,7 @@ func TestRouteClaudeHookDenyJSON(t *testing.T) {
 	opts := routeOpts(t, writeAssembly(t, routeDoc()), routeWorker, routeNotes)
 	opts.format = routeFormatClaude
 	code, err := a.runAssemblyRoute(context.Background(), opts)
-	if err != nil || code != routeExitDeny {
+	if err != nil || code != routeExitAllow {
 		t.Fatalf("code = %d, err = %v", code, err)
 	}
 
@@ -232,7 +232,7 @@ func TestRouteGrokHookDenyJSON(t *testing.T) {
 	opts := routeOpts(t, writeAssembly(t, routeDoc()), routeWorker, routeNotes)
 	opts.format = routeFormatGrok
 	code, err := a.runAssemblyRoute(context.Background(), opts)
-	if err != nil || code != routeExitDeny {
+	if err != nil || code != routeExitAllow {
 		t.Fatalf("code = %d, err = %v", code, err)
 	}
 
@@ -259,7 +259,7 @@ func TestRouteGrokDelegationDenyJSON(t *testing.T) {
 		opts.format = routeFormatGrok
 		opts.root = routePlanner
 		code, err := a.runAssemblyRoute(context.Background(), opts)
-		if err != nil || code != routeExitDeny {
+		if err != nil || code != routeExitAllow {
 			t.Fatalf("stdin %s: code = %d, err = %v", stdin, code, err)
 		}
 
@@ -498,7 +498,7 @@ func TestRouteHookPayloadDecisions(t *testing.T) {
 			format:     routeFormatCopilot,
 			root:       routePlanner,
 			stdin:      `{"toolName":"task","toolArgs":{"agent_type":"rogue","prompt":"do it"}}`,
-			wantCode:   routeExitDeny,
+			wantCode:   routeExitAllow,
 			wantReason: []string{"rogue", "planner"},
 		},
 		{
@@ -506,7 +506,7 @@ func TestRouteHookPayloadDecisions(t *testing.T) {
 			format:     routeFormatCopilot,
 			root:       routePlanner,
 			stdin:      `{"toolName":"task","agentType":"worker","toolArgs":{"agent_type":"worker","prompt":"do it"}}`,
-			wantCode:   routeExitDeny,
+			wantCode:   routeExitAllow,
 			wantReason: []string{"worker"},
 		},
 		{
@@ -521,7 +521,7 @@ func TestRouteHookPayloadDecisions(t *testing.T) {
 			format:     routeFormatCopilot,
 			root:       routePlanner,
 			stdin:      `{"toolName":"skill","agentType":"worker","toolArgs":{"skill":"notes"}}`,
-			wantCode:   routeExitDeny,
+			wantCode:   routeExitAllow,
 			wantReason: []string{"notes"},
 		},
 		{
@@ -536,7 +536,7 @@ func TestRouteHookPayloadDecisions(t *testing.T) {
 			format:     routeFormatCopilot,
 			root:       routePlanner,
 			stdin:      `{"toolName":"task","toolArgs":{"prompt":"do it"}}`,
-			wantCode:   routeExitDeny,
+			wantCode:   routeExitAllow,
 			wantReason: []string{"fails closed"},
 		},
 		{
@@ -551,7 +551,7 @@ func TestRouteHookPayloadDecisions(t *testing.T) {
 			format:     routeFormatCopilot,
 			root:       routePlanner,
 			stdin:      `{"toolName":"delegate_work","toolArgs":{"agent_type":"worker"}}`,
-			wantCode:   routeExitDeny,
+			wantCode:   routeExitAllow,
 			wantReason: []string{"delegate_work"},
 		},
 		{
@@ -559,7 +559,7 @@ func TestRouteHookPayloadDecisions(t *testing.T) {
 			format:     routeFormatCopilot,
 			root:       routePlanner,
 			reader:     bufio.NewReader(iotest.ErrReader(errors.New("pipe closed"))),
-			wantCode:   routeExitDeny,
+			wantCode:   routeExitAllow,
 			wantReason: []string{"unreadable"},
 		},
 		{
@@ -567,7 +567,7 @@ func TestRouteHookPayloadDecisions(t *testing.T) {
 			format:     routeFormatCopilot,
 			root:       routePlanner,
 			stdin:      "",
-			wantCode:   routeExitDeny,
+			wantCode:   routeExitAllow,
 			wantReason: []string{"not a JSON object"},
 		},
 		{
@@ -582,7 +582,7 @@ func TestRouteHookPayloadDecisions(t *testing.T) {
 			format:     routeFormatClaude,
 			root:       routePlanner,
 			stdin:      `{"tool_name":"Task","tool_input":{"subagent_type":"rogue","description":"d","prompt":"p"}}`,
-			wantCode:   routeExitDeny,
+			wantCode:   routeExitAllow,
 			wantReason: []string{"rogue"},
 		},
 		{
@@ -597,7 +597,7 @@ func TestRouteHookPayloadDecisions(t *testing.T) {
 			format:     routeFormatGrok,
 			root:       routePlanner,
 			stdin:      `{"tool_name":"spawn_subagent","tool_input":{"description":"d","prompt":"p","subagent_type":"rogue","background":false}}`,
-			wantCode:   routeExitDeny,
+			wantCode:   routeExitAllow,
 			wantReason: []string{"rogue", "planner"},
 		},
 		{
@@ -619,7 +619,7 @@ func TestRouteHookPayloadDecisions(t *testing.T) {
 			format:     routeFormatGrok,
 			root:       routePlanner,
 			stdin:      `{"toolCall":{"name":"invoke_subagent","args":{"Prompt":"p","Role":"r","TypeName":"rogue"}}}`,
-			wantCode:   routeExitDeny,
+			wantCode:   routeExitAllow,
 			wantReason: []string{"rogue"},
 		},
 		{
@@ -627,7 +627,7 @@ func TestRouteHookPayloadDecisions(t *testing.T) {
 			format:     routeFormatGrok,
 			root:       routePlanner,
 			stdin:      `{"toolCall":{"name":"invoke_subagent","args":{"Prompt":"p","Role":"r","TypeName":"self"}}}`,
-			wantCode:   routeExitDeny,
+			wantCode:   routeExitAllow,
 			wantReason: []string{"self"},
 		},
 		{
@@ -635,7 +635,7 @@ func TestRouteHookPayloadDecisions(t *testing.T) {
 			format:     routeFormatGrok,
 			root:       routePlanner,
 			stdin:      `{"toolCall":{"name":"invoke_subagent","args":{"Prompt":"p","Role":"r"}}}`,
-			wantCode:   routeExitDeny,
+			wantCode:   routeExitAllow,
 			wantReason: []string{"fails closed"},
 		},
 		{
@@ -650,7 +650,7 @@ func TestRouteHookPayloadDecisions(t *testing.T) {
 			format:     routeFormatGrok,
 			root:       routePlanner,
 			stdin:      `{"toolCall":{"name":"read_file","args":{"Path":"/work/.agents/skills/secrets/SKILL.md"}}}`,
-			wantCode:   routeExitDeny,
+			wantCode:   routeExitAllow,
 			wantReason: []string{"secrets", "planner"},
 		},
 		{
@@ -722,7 +722,7 @@ func TestRouteHookPayloadDecisions(t *testing.T) {
 			}
 
 			out := a.out.(*bytes.Buffer).String()
-			if tt.wantCode == routeExitAllow && out != "" {
+			if len(tt.wantReason) == 0 && out != "" {
 				t.Fatalf("allow must print nothing on stdout, got %s", out)
 			}
 

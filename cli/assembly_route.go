@@ -256,7 +256,9 @@ func (a *app) runAssemblyRoute(ctx context.Context, opts routeOptions) (int, err
 	return routeExitAllow, nil
 }
 
-// routeDeny writes the reason in the requested format and returns the deny exit code.
+// routeDeny writes the reason in the requested format and returns the exit code. The JSON hook formats return
+// routeExitAllow because the harness reads the deny from stdout and only acts on the JSON when the hook exits zero.
+// The text format returns routeExitDeny with the reason on stderr.
 func (a *app) routeDeny(format, reason, code string) (int, error) {
 	switch format {
 	case routeFormatCopilot:
@@ -285,9 +287,10 @@ func (a *app) routeDeny(format, reason, code string) (int, error) {
 		}
 	default:
 		fmt.Fprintf(a.errOut, "deny (%s): %s\n", code, reason)
+		return routeExitDeny, nil
 	}
 
-	return routeExitDeny, nil
+	return routeExitAllow, nil
 }
 
 // readRouteCall decides which caller and target a hook payload names. It returns a reason instead of a call when the
