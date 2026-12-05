@@ -25,7 +25,7 @@ func TestApplyWritesAntigravityHookAtProjectPath(t *testing.T) {
 	}
 
 	hook := readFile(t, filepath.Join(dir, antigravityHookPath))
-	for _, want := range []string{`"PreToolUse"`, `"matcher": "invoke_subagent"`, "--format grok-hook", "--digest " + testHookDigest} {
+	for _, want := range []string{`"PreToolUse"`, `"matcher": "invoke_subagent|read_file"`, "--format grok-hook", "--digest " + testHookDigest} {
 		if !strings.Contains(hook, want) {
 			t.Fatalf("antigravity hook is missing %q:\n%s", want, hook)
 		}
