@@ -18,7 +18,7 @@ const configFileName = "opendepot.hcl"
 
 var (
 	fingerprintPattern = regexp.MustCompile(`^[0-9A-F]{40}$`)
-	validTargets       = map[string]bool{targetCopilot: true, targetClaude: true, targetCodex: true, targetGrok: true, targetAgentsMD: true}
+	validTargets       = map[string]bool{targetCopilot: true, targetClaude: true, targetCodex: true, targetGrok: true, targetAntigravity: true, targetAgentsMD: true}
 )
 
 type entryKind string
@@ -337,9 +337,6 @@ const (
 	scopeUser    = "user"
 )
 
-// targetAntigravity is the Antigravity CLI harness, which reads hooks from the agy project layout.
-const targetAntigravity = "antigravity"
-
 // hookHarnesses are the harness labels a hook block may name.
 var hookHarnesses = map[string]bool{
 	targetCopilot:     true,
@@ -562,8 +559,8 @@ func (p *project) installTargets(e entry) ([]installTarget, error) {
 			continue
 		}
 
-		if t == targetGrok && e.scope == scopeUser {
-			return nil, fmt.Errorf("grok has no user-level layout; set scope = \"project\" for %s", e.name)
+		if (t == targetGrok || t == targetAntigravity) && e.scope == scopeUser {
+			return nil, fmt.Errorf("%s has no user-level layout; set scope = \"project\" for %s", t, e.name)
 		}
 
 		switch t {
@@ -594,6 +591,12 @@ func (p *project) installTargets(e entry) ([]installTarget, error) {
 				targets = append(targets, installTarget{label: t, path: filepath.Join(grokProjectDir, "skills", e.name)})
 			} else {
 				targets = append(targets, installTarget{label: t, path: filepath.Join(grokProjectDir, "agents", e.name+".md")})
+			}
+		case targetAntigravity:
+			if e.kind == kindSkill {
+				targets = append(targets, installTarget{label: t, path: filepath.Join(agentsHomeDir, "skills", e.name)})
+			} else {
+				targets = append(targets, installTarget{label: t, path: filepath.Join(agentsHomeDir, "agents", e.name+".md")})
 			}
 		}
 	}

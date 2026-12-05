@@ -542,6 +542,38 @@ func refuseLocalEdit(path, cur, locked string, force bool) error {
 	return fmt.Errorf("%s was edited locally and would be overwritten; re-run with --force to overwrite it", path)
 }
 
+// installClaim is the content that one staged entry writes to an install path.
+type installClaim struct {
+	source string
+	hash   string
+}
+
+// claimInstallPath records the content that a staged entry writes to an install path. Two entries may share a
+// path only when their content is identical, which is deduplicated. Different content is an error, so one entry
+// cannot silently overwrite another.
+func claimInstallPath(claims map[string]installClaim, s *stagedEntry, rel string) error {
+	hash := s.h1
+	if s.kind != kindSkill {
+		var err error
+		hash, err = hashFile(s.bodyPath())
+		if err != nil {
+			return err
+		}
+	}
+
+	key := filepath.Clean(rel)
+	if prev, ok := claims[key]; ok {
+		if prev.hash != hash {
+			return fmt.Errorf("%s: %s is also written by %s with different content", s.source, rel, prev.source)
+		}
+
+		return nil
+	}
+
+	claims[key] = installClaim{source: s.source, hash: hash}
+	return nil
+}
+
 // installedHash returns the hash recorded for an installed target.
 func (a *app) installedHash(kind entryKind, rel string) (string, error) {
 	if kind == kindSkill {
@@ -619,6 +651,7 @@ func (a *app) applyProject(ctx context.Context, opts applyOptions) error {
 	desired := map[string]string{}
 	recorded := map[string]string{}
 	newPaths := map[string]bool{}
+	claims := map[string]installClaim{}
 	for _, s := range staged {
 		for _, t := range s.targets {
 			if t.label == targetAgentsMD {
@@ -629,6 +662,12 @@ func (a *app) applyProject(ctx context.Context, opts applyOptions) error {
 
 				desired[s.source] = canonicalInner(string(body))
 				continue
+			}
+
+			if s.kind != kindMCP {
+				if err := claimInstallPath(claims, s, t.path); err != nil {
+					return err
+				}
 			}
 
 			newPaths[filepath.Clean(t.path)] = true

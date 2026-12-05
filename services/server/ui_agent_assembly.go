@@ -207,6 +207,17 @@ func (h *jevAgentHandler) adviseWithJev(ctx context.Context, cs *kubernetes.Clie
 	return advice, true
 }
 
+// agentAssemblyExportTargets are the harnesses an assembly export can render. An export renders only the harness
+// named in the request target, and an empty or unknown target is rejected before the catalog is read.
+var agentAssemblyExportTargets = []string{
+	agentassembly.TargetCopilot,
+	agentassembly.TargetClaude,
+	agentassembly.TargetCodex,
+	agentassembly.TargetGrok,
+	agentassembly.TargetAntigravity,
+	agentassembly.TargetAgentsMD,
+}
+
 // handleAgentAssemblyExport serves POST /opendepot/ui/v1/assembly/agent/export. It validates the graph for export, pins
 // every reference to an exact servable version, and returns agent-assembly.zip with the rendered platform files,
 // opendepot.hcl, assembly.json, and README.md.
@@ -216,6 +227,16 @@ func handleAgentAssemblyExport(w http.ResponseWriter, r *http.Request) {
 
 	graph, ok := decodeAgentAssemblyGraph(w, r)
 	if !ok {
+		return
+	}
+
+	if !slices.Contains(agentAssemblyExportTargets, graph.Target) {
+		writeAssemblyError(w, http.StatusBadRequest, assemblyexport.ErrorResponse{
+			Error:       "invalid_request",
+			Message:     "Assembly export target must be copilot, claude, codex, grok, antigravity, or agents-md",
+			Diagnostics: []assemblyexport.Diagnostic{{Code: "invalid_target", Message: "target is empty or not supported"}},
+		})
+
 		return
 	}
 

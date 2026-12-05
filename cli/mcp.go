@@ -22,12 +22,16 @@ import (
 // targetVendor is the lock target label for the vendored tree of an archived mcp_server.
 const targetVendor = "vendor"
 
+// antigravityMCPPath is the project-level Antigravity MCP config. It holds servers under the mcpServers key.
+const antigravityMCPPath = agentsHomeDir + "/mcp_config.json"
+
 // mcpNamedPaths maps the named mcp_server targets to project-level client config files.
 var mcpNamedPaths = map[string]string{
-	targetCopilot: mcp.CopilotConfigPath,
-	targetClaude:  mcp.ClaudeConfigPath,
-	targetCodex:   mcp.CodexConfigPath,
-	targetGrok:    grokProjectDir + "/config.toml",
+	targetCopilot:     mcp.CopilotConfigPath,
+	targetClaude:      mcp.ClaudeConfigPath,
+	targetCodex:       mcp.CodexConfigPath,
+	targetGrok:        grokProjectDir + "/config.toml",
+	targetAntigravity: antigravityMCPPath,
 }
 
 // mcpUserPaths maps the mcp_server targets that support scope = "user" to config files relative to the home directory.
@@ -176,6 +180,8 @@ func renderMCPConfig(rel string, existing []byte, servers []mcp.ManagedServer) (
 		return mcp.RenderClaude(existing, servers)
 	case mcp.CodexConfigPath:
 		return mcp.RenderCodex(existing, servers)
+	case antigravityMCPPath:
+		return mcp.RenderCustom(existing, "mcpServers", servers)
 	}
 
 	if strings.HasSuffix(rel, ".toml") {
