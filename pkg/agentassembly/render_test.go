@@ -378,6 +378,30 @@ func TestRenderSanitizesLabels(t *testing.T) {
 	}
 }
 
+func TestRenderHCLRejectsDuplicateMCPLabel(t *testing.T) {
+	doc := loadFixture(t)
+
+	var mcp Node
+	for _, n := range doc.Nodes {
+		if n.Kind == KindMCPServer {
+			mcp = n
+		}
+	}
+
+	if mcp.ID == "" {
+		t.Fatal("fixture has no mcp_server node")
+	}
+
+	mcp.ID += "-copy"
+	doc.Nodes = append(doc.Nodes, mcp)
+
+	label := mcp.Ref.Namespace + "/" + mcp.Ref.Name
+	_, err := RenderHCL(doc, TargetCopilot, testRegistry)
+	if err == nil || !strings.Contains(err.Error(), `mcp_server label "`+label+`" is used by more than one node`) {
+		t.Fatalf("RenderHCL() error = %v, want duplicate mcp_server label %q error", err, label)
+	}
+}
+
 func TestRenderHCLPinsAllNodes(t *testing.T) {
 	doc := loadFixture(t)
 

@@ -132,6 +132,41 @@ func assertNoWrites(t *testing.T, dir string) {
 	}
 }
 
+func TestApplySkipsUserAgentsMDOnlyEntry(t *testing.T) {
+	isolateHome(t)
+	reg := newFakeRegistry(t)
+	publishStandard(t, reg)
+	dir := t.TempDir()
+	body := fmt.Sprintf(`opendepot {
+  targets = ["agents-md"]
+}
+
+agent "reviewer" {
+  source  = "%[1]s/acme/reviewer"
+  version = ">= 1.0.0"
+  scope   = "user"
+}
+`, reg.host)
+	if err := os.WriteFile(filepath.Join(dir, configFileName), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	out := &bytes.Buffer{}
+	a := testApp(reg, dir)
+	a.out = out
+	if err := a.applyProject(context.Background(), applyOptions{}); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+
+	if _, err := os.Stat(filepath.Join(dir, agentsMDFile)); !os.IsNotExist(err) {
+		t.Fatalf("AGENTS.md was written for a user-scope entry: %v", err)
+	}
+
+	if !strings.Contains(out.String(), `agents-md is project-only and is skipped for scope = "user"`) {
+		t.Fatalf("apply output missing the agents-md skip notice:\n%s", out.String())
+	}
+}
+
 func TestInitInstallsAllTargetsAndIsIdempotent(t *testing.T) {
 	isolateHome(t)
 	home := os.Getenv("HOME")

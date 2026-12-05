@@ -167,8 +167,13 @@ func TestInstallTargetsUserScopeSkipsAgentsMD(t *testing.T) {
 		t.Fatalf("installTargets() = %+v, want only the copilot user target %q", got, want)
 	}
 
-	if _, err := (&project{targets: []string{targetAgentsMD}}).installTargets(entry{kind: kindAgent, name: "reviewer", scope: scopeUser}); err == nil {
-		t.Fatal("installTargets() with agents-md only and user scope returned no error")
+	got, err = (&project{targets: []string{targetAgentsMD}}).installTargets(entry{kind: kindAgent, name: "reviewer", scope: scopeUser})
+	if err != nil || len(got) != 0 {
+		t.Fatalf("installTargets() with agents-md only and user scope = %+v, %v, want no targets and no error", got, err)
+	}
+
+	if _, err := (&project{}).installTargets(entry{kind: kindAgent, name: "reviewer", scope: scopeUser}); err == nil {
+		t.Fatal("installTargets() with no targets configured returned no error")
 	}
 }
 

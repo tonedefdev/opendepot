@@ -471,10 +471,13 @@ func (p *project) installTargets(e entry) ([]installTarget, error) {
 	}
 
 	var targets []installTarget
+	skippedAgentsMD := false
 	for _, t := range p.targets {
 		if t == targetAgentsMD {
 			if e.scope == scopeProject {
 				targets = append(targets, installTarget{label: t, path: agentsMDFile})
+			} else {
+				skippedAgentsMD = true
 			}
 
 			continue
@@ -510,7 +513,7 @@ func (p *project) installTargets(e entry) ([]installTarget, error) {
 		}
 	}
 
-	if len(targets) == 0 {
+	if len(targets) == 0 && !skippedAgentsMD {
 		return nil, fmt.Errorf("no install targets for %s at scope %q: set targets in the opendepot block or a path on the entry", e.name, e.scope)
 	}
 

@@ -560,6 +560,10 @@ func (a *app) applyProject(ctx context.Context, opts applyOptions) error {
 			return err
 		}
 
+		if len(targets) == 0 {
+			continue
+		}
+
 		var prevEntry *lockEntry
 		if le, ok := prev.find(e.source); ok {
 			prevEntry = &le

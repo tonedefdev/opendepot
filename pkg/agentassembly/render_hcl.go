@@ -19,7 +19,8 @@ var hclBlockTypes = map[string]string{
 
 // RenderHCL returns the pinned opendepot.hcl for the document. It writes an opendepot block with the registry and the
 // one target, and one block for each node. Each agent and agent_skill block is labeled by node ID and has a source of
-// registryHost/namespace/name. Each mcp_server block is labeled namespace/name, with destinations set to the target.
+// registryHost/namespace/name. Each mcp_server block is labeled namespace/name, with destinations set to the target. Two mcp_server nodes with the same
+// namespace/name are an error, because the label must be unique.
 // Every block has scope = "project". Each version must be an exact version. RenderHCL does not resolve constraints, so
 // the export step must pin them first. For agents-md, mcp_server nodes are not exported, and a comment says so. It
 // refuses a document with validation errors, and a document with any placeholder node.
@@ -44,6 +45,7 @@ func RenderHCL(doc Document, target, registryHost string) ([]byte, error) {
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "opendepot {\n  registry = %s\n  targets  = [%s]\n}\n", hclQuote(registryHost), hclQuote(target))
+	mcpLabels := map[string]bool{}
 	for _, id := range g.ids {
 		n := g.nodes[id]
 		if !pinnedVersion.MatchString(n.Ref.Version) {
@@ -58,8 +60,14 @@ func RenderHCL(doc Document, target, registryHost string) ([]byte, error) {
 				continue
 			}
 
+			label := n.Ref.Namespace + "/" + n.Ref.Name
+			if mcpLabels[label] {
+				return nil, fmt.Errorf("agentassembly: mcp_server label %q is used by more than one node; namespace/name must be unique", label)
+			}
+
+			mcpLabels[label] = true
 			fmt.Fprintf(&b, "\nmcp_server %s {\n  version      = %s\n  scope        = \"project\"\n  destinations = [%s]\n}\n",
-				hclQuote(n.Ref.Namespace+"/"+n.Ref.Name), hclQuote(n.Ref.Version), hclQuote(target))
+				hclQuote(label), hclQuote(n.Ref.Version), hclQuote(target))
 
 			continue
 		}
