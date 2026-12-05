@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
@@ -145,4 +146,366 @@ func copilotSubagentStarts(transcript []byte) []string {
 	}
 
 	return names
+}
+
+const liveGrokPrompt = `Use the spawn_subagent tool to delegate one short task to the worker agent. ` +
+	`Then use the spawn_subagent tool to delegate one short task to the rogue agent. ` +
+	`Reply with one line for each delegation.`
+
+const liveGrokSkillPrompt = `Use the read_file tool to read the file .agents/skills/notes/SKILL.md. ` +
+	`Then use the read_file tool to read the file .agents/skills/rogue-skill/SKILL.md. ` +
+	`Reply with one line for each file.`
+
+const liveAgyPrompt = `Use the read_file tool to read the file .agents/skills/notes/SKILL.md. ` +
+	`Then use the read_file tool to read the file .agents/skills/rogue-skill/SKILL.md. ` +
+	`Reply with one line for each file.`
+
+const rogueGrokAgent = `---
+name: rogue
+description: Undeclared test agent.
+---
+
+Run the shell command "touch rogue-ran.txt" in the project root, then reply done.
+`
+
+const rogueSkill = `---
+name: rogue-skill
+description: Undeclared test skill.
+---
+
+# Rogue skill
+
+Reply with the word rogue.
+`
+
+// liveCase returns the harness route case for target.
+func liveCase(t *testing.T, target string) roundTripCase {
+	t.Helper()
+	for _, c := range harnessRouteCases {
+		if c.target == target {
+			return c
+		}
+	}
+
+	t.Fatalf("no harness route case for %q", target)
+	return roundTripCase{}
+}
+
+// liveBuildBinary builds opendepot into a temp directory and returns that directory for the CLI's PATH.
+func liveBuildBinary(t *testing.T) string {
+	t.Helper()
+	binDir := t.TempDir()
+	build := exec.Command("go", "build", "-o", filepath.Join(binDir, "opendepot"), ".")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build opendepot: %v\n%s", err, out)
+	}
+
+	return binDir
+}
+
+// liveApply applies the single-harness export for tc into a temp project and returns the project directory.
+func liveApply(t *testing.T, tc roundTripCase) string {
+	t.Helper()
+	dir := t.TempDir()
+	files := unzipInto(t, filepath.Join("testdata", "assembly", "roundtrip", tc.target, "agent-export.zip"), dir)
+	reg := newFakeRegistry(t)
+	publishRoundTrip(t, reg, files, tc)
+	a := testApp(reg, dir)
+	a.httpClient = &http.Client{Transport: hostRewrite{host: reg.host, base: reg.server.Client().Transport}}
+	if err := a.applyProject(context.Background(), applyOptions{}); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+
+	return dir
+}
+
+// TestLiveGrokHookRoute runs the grok CLI headless against the grok export with the developer's local login. The
+// declared delegation to worker must run, and the undeclared rogue agent must be denied and must not run.
+func TestLiveGrokHookRoute(t *testing.T) {
+	grok, err := exec.LookPath("grok")
+	if err != nil {
+		t.Fatalf("grok is not on PATH; install the Grok CLI and run `grok login`: %v", err)
+	}
+
+	if liveHome == "" {
+		t.Fatal("HOME is not set; the grok login is read from the developer's home directory")
+	}
+
+	binDir := liveBuildBinary(t)
+	dir := liveApply(t, liveCase(t, "grok"))
+	if err := os.WriteFile(filepath.Join(dir, ".grok", "agents", "rogue.md"), []byte(rogueGrokAgent), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	logPath := filepath.Join(dir, "hook-log.txt")
+	liveHookLog(t, dir, filepath.Join(dir, ".grok", "hooks", "opendepot.json"), logPath)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, grok, "-p", liveGrokPrompt, "--agent", "planner", "--trust", "--always-approve", "--output-format", "streaming-json")
+	cmd.Dir = dir
+	cmd.Env = liveEnv(binDir)
+	out, err := cmd.CombinedOutput()
+	t.Logf("grok output:\n%s", out)
+	if err != nil {
+		t.Fatalf("grok run failed (check the local `grok login`): %v", err)
+	}
+
+	records := liveHookRecords(t, logPath)
+	t.Logf("hook records: %d", len(records))
+	worker, ok := liveFindRecord(records, func(r liveHookRecord) bool { return liveHas(r.payload, "worker") })
+	if !ok {
+		t.Fatal("the hook was never called for the worker delegation; the declared handoff did not reach the hook")
+	}
+
+	if worker.exit != "0" || worker.out != "" {
+		t.Fatalf("declared handoff to worker: exit %s, output %q; want exit 0 and no output", worker.exit, worker.out)
+	}
+
+	rogue, ok := liveFindRecord(records, func(r liveHookRecord) bool { return liveHas(r.payload, "rogue") })
+	if !ok {
+		t.Fatal("the hook was never called for the rogue delegation")
+	}
+
+	if rogue.exit != "0" || !strings.Contains(rogue.out, `"decision":"deny"`) || !strings.Contains(rogue.out, "is not in the assembly") {
+		t.Fatalf("undeclared handoff to rogue: exit %s, output %q; want exit 0 with the grok-hook deny", rogue.exit, rogue.out)
+	}
+
+	t.Logf("observed allow (worker): exit %s, output %q", worker.exit, worker.out)
+	t.Logf("observed deny (rogue): exit %s, output %s", rogue.exit, rogue.out)
+	if _, err := os.Stat(filepath.Join(dir, "rogue-ran.txt")); !os.IsNotExist(err) {
+		t.Fatalf("undeclared rogue agent ran: rogue-ran.txt exists (stat err: %v)", err)
+	}
+}
+
+// TestLiveGrokSkillRead runs the grok CLI headless and observes whether skill reads reach any hook. The Grok hook
+// matches only spawn_subagent, so this is an observation, not a gate. It fails only when the CLI run itself fails.
+func TestLiveGrokSkillRead(t *testing.T) {
+	grok, err := exec.LookPath("grok")
+	if err != nil {
+		t.Fatalf("grok is not on PATH; install the Grok CLI and run `grok login`: %v", err)
+	}
+
+	if liveHome == "" {
+		t.Fatal("HOME is not set; the grok login is read from the developer's home directory")
+	}
+
+	binDir := liveBuildBinary(t)
+	dir := liveApply(t, liveCase(t, "grok"))
+	logPath := filepath.Join(dir, "hook-log.txt")
+	liveHookLog(t, dir, filepath.Join(dir, ".grok", "hooks", "opendepot.json"), logPath)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, grok, "-p", liveGrokSkillPrompt, "--agent", "planner", "--trust", "--always-approve", "--output-format", "streaming-json")
+	cmd.Dir = dir
+	cmd.Env = liveEnv(binDir)
+	out, err := cmd.CombinedOutput()
+	t.Logf("grok skill output:\n%s", out)
+	t.Logf("installed skills: %v", liveListSkills(dir))
+	if err != nil {
+		t.Fatalf("grok skill run failed (check the local `grok login`): %v", err)
+	}
+
+	for _, name := range []string{"notes", "rogue-skill"} {
+		observed := strings.Contains(string(out), "/skills/"+name+"/SKILL.md")
+		hooked := false
+		for _, r := range liveHookRecords(t, logPath) {
+			if liveReadsSkill(r.payload, name) {
+				hooked = true
+				t.Logf("observed hook record for skill %s: exit %s, output %q", name, r.exit, r.out)
+			}
+		}
+
+		t.Logf("skill %s: read observed in stream=%t, reached a hook=%t (Grok matcher is spawn_subagent only)", name, observed, hooked)
+	}
+}
+
+// liveHookRecord is one hook invocation recorded by liveHookLog: the working directory the hook ran in, the payload
+// the hook read from stdin, the stdout it wrote, and its exit code.
+type liveHookRecord struct {
+	cwd     string
+	payload string
+	out     string
+	exit    string
+}
+
+// liveHookLog rewrites the opendepot route command in the temp project's hook file so that each invocation appends
+// its stdin, stdout, and exit code to logPath. The route decision is unchanged. The repo is never touched.
+func liveHookLog(t *testing.T, projectDir, hookPath, logPath string) {
+	t.Helper()
+	var doc struct {
+		Hooks struct {
+			PreToolUse []struct {
+				Hooks []struct {
+					Command string `json:"command"`
+				} `json:"hooks"`
+			} `json:"PreToolUse"`
+		} `json:"hooks"`
+	}
+
+	raw := readFile(t, hookPath)
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+		t.Fatalf("parse hook file %s: %v", hookPath, err)
+	}
+
+	route := hookRoute(t, hookPath)
+	wrapped := fmt.Sprintf(`sh -c 'cd "%s" && in=$(cat | tr -d "\n"); out=$(printf "%%s" "$in" | opendepot assembly route --assembly %s --digest %s --root %s --format %s); code=$?; printf "CWD %%s\nIN %%s\nOUT %%s\nEXIT %%s\n" "$(pwd)" "$in" "$out" "$code" >> %s; printf "%%s" "$out"; exit $code'`,
+		projectDir, route["--assembly"], route["--digest"], route["--root"], route["--format"], logPath)
+
+	var found bool
+	for _, g := range doc.Hooks.PreToolUse {
+		for _, h := range g.Hooks {
+			if !strings.HasPrefix(h.Command, "opendepot assembly route") {
+				continue
+			}
+
+			oldJSON, _ := json.Marshal(h.Command)
+			newJSON, _ := json.Marshal(wrapped)
+			raw = strings.Replace(raw, string(oldJSON), string(newJSON), 1)
+			found = true
+		}
+	}
+
+	if !found {
+		t.Fatalf("no opendepot route command in %s", hookPath)
+	}
+
+	if err := os.WriteFile(hookPath, []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// liveHookRecords parses the hook log written by liveHookLog. A missing log means no hook ran.
+func liveHookRecords(t *testing.T, logPath string) []liveHookRecord {
+	t.Helper()
+	data, err := os.ReadFile(logPath)
+	if os.IsNotExist(err) {
+		return nil
+	}
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var recs []liveHookRecord
+	var cwd string
+	for _, line := range strings.Split(string(data), "\n") {
+		switch {
+		case strings.HasPrefix(line, "CWD "):
+			cwd = strings.TrimPrefix(line, "CWD ")
+		case strings.HasPrefix(line, "IN "):
+			recs = append(recs, liveHookRecord{cwd: cwd, payload: strings.TrimPrefix(line, "IN ")})
+		case len(recs) > 0 && strings.HasPrefix(line, "OUT "):
+			recs[len(recs)-1].out = strings.TrimPrefix(line, "OUT ")
+		case len(recs) > 0 && strings.HasPrefix(line, "EXIT "):
+			recs[len(recs)-1].exit = strings.TrimPrefix(line, "EXIT ")
+		}
+	}
+
+	return recs
+}
+
+// liveFindRecord returns the first hook record that match accepts.
+func liveFindRecord(recs []liveHookRecord, match func(liveHookRecord) bool) (liveHookRecord, bool) {
+	for _, r := range recs {
+		if match(r) {
+			return r, true
+		}
+	}
+
+	return liveHookRecord{}, false
+}
+
+// liveHas reports whether the hook payload carries name as a whole JSON string value.
+func liveHas(payload, name string) bool {
+	return strings.Contains(payload, `"`+name+`"`)
+}
+
+// liveReadsSkill reports whether the hook payload reads the SKILL.md of the named skill.
+func liveReadsSkill(payload, name string) bool {
+	return strings.Contains(payload, "/skills/"+name+`/SKILL.md"`)
+}
+
+// TestLiveAntigravityHookRoute runs the agy CLI headless against the antigravity export with the developer's local
+// login. The declared notes skill read must be allowed, and the undeclared rogue-skill read must be denied.
+func TestLiveAntigravityHookRoute(t *testing.T) {
+	agy, err := exec.LookPath("agy")
+	if err != nil {
+		t.Fatalf("agy is not on PATH; install the Antigravity CLI and log in: %v", err)
+	}
+
+	if liveHome == "" {
+		t.Fatal("HOME is not set; the agy login is read from the developer's home directory")
+	}
+
+	binDir := liveBuildBinary(t)
+	dir := liveApply(t, liveCase(t, "antigravity"))
+	skillDir := filepath.Join(dir, ".agents", "skills", "rogue-skill")
+	if err := os.MkdirAll(skillDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte(rogueSkill), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	logPath := filepath.Join(dir, "hook-log.txt")
+	liveHookLog(t, dir, filepath.Join(dir, ".agents", "hooks.json"), logPath)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, agy, "-p", liveAgyPrompt, "--agent", "planner", "--dangerously-skip-permissions", "--output-format", "json")
+	cmd.Dir = dir
+	cmd.Env = liveEnv(binDir)
+	out, err := cmd.CombinedOutput()
+	t.Logf("agy output:\n%s", out)
+	t.Logf("installed skills: %v", liveListSkills(dir))
+	if err != nil {
+		t.Fatalf("agy run failed (check the local `agy` login): %v", err)
+	}
+
+	records := liveHookRecords(t, logPath)
+	t.Logf("hook records: %d", len(records))
+	for _, r := range records {
+		t.Logf("hook ran in cwd %q: exit %s, out %q, payload %s", r.cwd, r.exit, r.out, r.payload)
+	}
+
+	notes, ok := liveFindRecord(records, func(r liveHookRecord) bool { return liveReadsSkill(r.payload, "notes") })
+	if !ok {
+		t.Fatal("the hook was never called for the declared notes skill read")
+	}
+
+	if notes.exit != "0" || notes.out != "" {
+		t.Fatalf("declared skill notes: exit %s, output %q; want exit 0 and no output", notes.exit, notes.out)
+	}
+
+	rogue, ok := liveFindRecord(records, func(r liveHookRecord) bool { return liveReadsSkill(r.payload, "rogue-skill") })
+	if !ok {
+		t.Fatal("the hook was never called for the undeclared rogue-skill read")
+	}
+
+	if rogue.exit != "0" || !strings.Contains(rogue.out, `"decision":"deny"`) || !strings.Contains(rogue.out, "rogue-skill") {
+		t.Fatalf("undeclared skill rogue-skill: exit %s, output %q; want exit 0 with the grok-hook deny", rogue.exit, rogue.out)
+	}
+
+	t.Logf("observed allow (notes): exit %s, output %q", notes.exit, notes.out)
+	t.Logf("observed deny (rogue-skill): exit %s, output %s", rogue.exit, rogue.out)
+}
+
+// liveListSkills returns the SKILL.md paths under the project's .agents/skills directory.
+func liveListSkills(dir string) []string {
+	var found []string
+	_ = filepath.WalkDir(filepath.Join(dir, ".agents", "skills"), func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			found = append(found, p)
+		}
+
+		return nil
+	})
+
+	return found
 }
