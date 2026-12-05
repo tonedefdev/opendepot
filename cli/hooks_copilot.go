@@ -15,7 +15,7 @@ var copilotHookWriter = hookWriter{
 
 // mergeCopilotHooks replaces the owned preToolUse entries in the Copilot hook file. Copilot has no matcher groups, so
 // each gated tool gets one entry that carries its own matcher.
-func mergeCopilotHooks(existing []byte, command string) ([]byte, error) {
+func mergeCopilotHooks(existing []byte, commands []string) ([]byte, error) {
 	root, err := parseHookJSON(copilotHookPath, existing)
 	if err != nil {
 		return nil, err
@@ -39,7 +39,9 @@ func mergeCopilotHooks(existing []byte, command string) ([]byte, error) {
 	}
 
 	for _, m := range copilotHookMatchers {
-		kept = append(kept, map[string]any{"type": "command", "matcher": m, "bash": command})
+		for _, c := range commands {
+			kept = append(kept, map[string]any{"type": "command", "matcher": m, "bash": c})
+		}
 	}
 
 	hooks["preToolUse"] = kept

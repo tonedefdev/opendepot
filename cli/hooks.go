@@ -20,12 +20,12 @@ const hookOwnedPrefix = "opendepot assembly route"
 var hookArgPattern = regexp.MustCompile(`^[A-Za-z0-9._/:-]+$`)
 
 // hookWriter describes how one harness reads its project hook file. merge returns the file content with the owned
-// handlers replaced by command, or nil when the file should not exist.
+// handlers replaced by commands, or nil when the file should not exist.
 type hookWriter struct {
 	path   string
 	format string
 	notice string
-	merge  func(existing []byte, command string) ([]byte, error)
+	merge  func(existing []byte, commands []string) ([]byte, error)
 }
 
 // hookWriters maps each harness that has a verified hook writer to that writer. A hook block for any other harness
@@ -186,10 +186,10 @@ func hookArray(obj map[string]any, key, path string) ([]any, error) {
 	return arr, nil
 }
 
-// mergeMatcherHooks merges the handler into the matcher groups under hooks.PreToolUse. Owned handlers are removed
-// from every group, groups emptied by that removal are dropped, and foreign groups are kept as written. The command
-// goes into one new group with the matcher.
-func mergeMatcherHooks(path, matcher string, existing []byte, command string) ([]byte, error) {
+// mergeMatcherHooks merges the handlers into the matcher groups under hooks.PreToolUse. Owned handlers are removed
+// from every group, groups emptied by that removal are dropped, and foreign groups are kept as written. The commands
+// go into one new group with the matcher.
+func mergeMatcherHooks(path, matcher string, existing []byte, commands []string) ([]byte, error) {
 	root, err := parseHookJSON(path, existing)
 	if err != nil {
 		return nil, err
@@ -236,7 +236,14 @@ func mergeMatcherHooks(path, matcher string, existing []byte, command string) ([
 		kept = append(kept, group)
 	}
 
-	kept = append(kept, map[string]any{"matcher": matcher, "hooks": []any{map[string]any{"type": "command", "command": command}}})
+	if len(commands) > 0 {
+		handlers := make([]any, 0, len(commands))
+		for _, c := range commands {
+			handlers = append(handlers, map[string]any{"type": "command", "command": c})
+		}
+
+		kept = append(kept, map[string]any{"matcher": matcher, "hooks": handlers})
+	}
 
 	if len(kept) == 0 {
 		delete(hooks, "PreToolUse")

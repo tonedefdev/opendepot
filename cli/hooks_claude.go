@@ -10,7 +10,7 @@ const claudeHookMatcher = "Agent|Task|Skill"
 var claudeHookWriter = hookWriter{
 	path:   claudeHookPath,
 	format: routeFormatClaude,
-	merge: func(existing []byte, command string) ([]byte, error) {
-		return mergeMatcherHooks(claudeHookPath, claudeHookMatcher, existing, command)
+	merge: func(existing []byte, commands []string) ([]byte, error) {
+		return mergeMatcherHooks(claudeHookPath, claudeHookMatcher, existing, commands)
 	},
 }

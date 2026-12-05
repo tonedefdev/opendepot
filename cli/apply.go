@@ -43,7 +43,7 @@ func (a *app) planHooks(hooks []hookEntry, staged []*stagedEntry) ([]plannedHook
 			return nil, err
 		}
 
-		content, err := w.merge(existing, command)
+		content, err := w.merge(existing, []string{command})
 		if err != nil {
 			return nil, fmt.Errorf("hook %q: %w", h.harness, err)
 		}

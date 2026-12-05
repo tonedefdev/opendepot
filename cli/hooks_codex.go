@@ -15,7 +15,7 @@ var codexHookWriter = hookWriter{
 	path:   codexHookPath,
 	format: routeFormatClaude,
 	notice: codexHookNotice,
-	merge: func(existing []byte, command string) ([]byte, error) {
-		return mergeMatcherHooks(codexHookPath, codexHookMatcher, existing, command)
+	merge: func(existing []byte, commands []string) ([]byte, error) {
+		return mergeMatcherHooks(codexHookPath, codexHookMatcher, existing, commands)
 	},
 }

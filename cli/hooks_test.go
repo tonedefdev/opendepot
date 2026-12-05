@@ -15,7 +15,7 @@ func TestMergeMatcherHooksKeepsForeignAndIsIdempotent(t *testing.T) {
 	existing := `{"theme":"dark","hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"lint.sh"}]},{"matcher":"Agent","hooks":[{"type":"command","command":"opendepot assembly route --assembly old.json"}]}]}}`
 	command := "opendepot assembly route --assembly assembly.json --digest " + testHookDigest + " --root a --format claude"
 
-	first, err := mergeMatcherHooks(claudeHookPath, claudeHookMatcher, []byte(existing), command)
+	first, err := mergeMatcherHooks(claudeHookPath, claudeHookMatcher, []byte(existing), []string{command})
 	if err != nil {
 		t.Fatalf("merge: %v", err)
 	}
@@ -30,7 +30,7 @@ func TestMergeMatcherHooksKeepsForeignAndIsIdempotent(t *testing.T) {
 		t.Fatalf("owned handler from the previous apply was kept:\n%s", first)
 	}
 
-	second, err := mergeMatcherHooks(claudeHookPath, claudeHookMatcher, first, command)
+	second, err := mergeMatcherHooks(claudeHookPath, claudeHookMatcher, first, []string{command})
 	if err != nil {
 		t.Fatalf("second merge: %v", err)
 	}
@@ -44,7 +44,7 @@ func TestMergeCopilotHooksReplacesOwnedEntries(t *testing.T) {
 	existing := `{"version":1,"hooks":{"preToolUse":[{"type":"command","bash":"echo hi"},{"type":"command","matcher":"task","bash":"opendepot assembly route --assembly old.json"}]}}`
 	command := "opendepot assembly route --assembly assembly.json --digest " + testHookDigest + " --root a --format copilot"
 
-	out, err := mergeCopilotHooks([]byte(existing), command)
+	out, err := mergeCopilotHooks([]byte(existing), []string{command})
 	if err != nil {
 		t.Fatalf("merge: %v", err)
 	}
@@ -62,7 +62,7 @@ func TestMergeCopilotHooksReplacesOwnedEntries(t *testing.T) {
 func TestMergeCopilotHooksNewFileGetsVersion(t *testing.T) {
 	command := "opendepot assembly route --assembly assembly.json --digest " + testHookDigest + " --root a --format copilot"
 
-	out, err := mergeCopilotHooks(nil, command)
+	out, err := mergeCopilotHooks(nil, []string{command})
 	if err != nil {
 		t.Fatalf("merge: %v", err)
 	}
@@ -82,7 +82,7 @@ func TestParseHookJSONRejectsInvalidFiles(t *testing.T) {
 		"hooks not object": `{"hooks":[]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := mergeMatcherHooks(claudeHookPath, claudeHookMatcher, []byte(content), command)
+			_, err := mergeMatcherHooks(claudeHookPath, claudeHookMatcher, []byte(content), []string{command})
 			if err == nil {
 				t.Fatalf("merge of %q succeeded, want an error", content)
 			}
@@ -109,7 +109,7 @@ func TestRouteCommandDerivesRootFromGraph(t *testing.T) {
 		t.Fatalf("routeCommand: %v", err)
 	}
 
-	want := hookOwnedPrefix + " --assembly assembly.json --digest " + testHookDigest + " --root a --format claude"
+	want := hookOwnedPrefix + " --assembly assembly.json --digest " + testHookDigest + " --root a --format claude-hook"
 	if cmd != want {
 		t.Fatalf("command = %q, want %q", cmd, want)
 	}
