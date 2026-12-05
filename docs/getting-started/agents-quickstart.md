@@ -268,15 +268,19 @@ opendepot {
 agent_skill "skill-creator" {
   source  = "opendepot.localtest.me:8081/opendepot-system/skill-creator"
   version = ">= 1.0.0"
+  scope   = "project"
   path    = ".github/skills/skill-creator"
 }
 
 agent "adr-generator" {
   source  = "opendepot.localtest.me:8081/opendepot-system/adr-generator"
   version = ">= 1.0.0"
+  scope   = "project"
   path    = ".github/agents/adr-generator.agent.md"
 }
 ```
+
+Every block needs `scope`. `project` writes inside the project, and `user` writes into your home directory.
 
 Preview the changes, apply them, and verify the result:
 

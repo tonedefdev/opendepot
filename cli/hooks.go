@@ -31,10 +31,11 @@ type hookWriter struct {
 // hookWriters maps each harness that has a verified hook writer to that writer. A hook block for any other harness
 // fails at apply.
 var hookWriters = map[string]hookWriter{
-	targetCopilot: copilotHookWriter,
-	targetClaude:  claudeHookWriter,
-	targetCodex:   codexHookWriter,
-	targetGrok:    grokHookWriter,
+	targetCopilot:     copilotHookWriter,
+	targetClaude:      claudeHookWriter,
+	targetCodex:       codexHookWriter,
+	targetGrok:        grokHookWriter,
+	targetAntigravity: antigravityHookWriter,
 }
 
 // routeCommand returns the assembly route handler command that every gated tool shares. The command names no caller

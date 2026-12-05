@@ -25,16 +25,18 @@ Run these steps in order. Start with `suggest`, and fall back to `list` and `des
    agent_skill "gh-actions-debug" {
      source  = "demo.opendepot.defdev.io/opendepot-system/gh-actions-debug"
      version = "0.9.0"
+     scope   = "project"
      path    = ".github/skills/gh-actions-debug"
    }
 
    mcp_server "acme/tool" {
-     version = ">= 1.0.0"
-     targets = ["copilot", "claude", "codex"]
+     version      = ">= 1.0.0"
+     scope        = "project"
+     destinations = ["copilot", "claude", "codex"]
    }
    ```
 
-   Use `agent "<name>"` instead of `agent_skill` for agents. The `source` is `<host>/<namespace>/<name>`. For a skill, set `path` to a directory inside the project. An `mcp_server` block is labeled `<namespace>/<name>`, takes a version constraint, and lists the `targets` to configure.
+   Use `agent "<name>"` instead of `agent_skill` for agents. The `source` is `<host>/<namespace>/<name>`. Every skill, agent, and `mcp_server` block needs `scope = "project"` or `scope = "user"`; there is no default. For a skill, set `path` to a directory inside the project. An `mcp_server` block is labeled `<namespace>/<name>`, takes a version constraint and a `scope`, and lists the `destinations` to configure.
 6. Use the item. Read the installed `SKILL.md` or agent file and follow it for the task. In your reply, name the registry item and version you used.
 
 If no approved item fits the task, say so in your reply and continue with your own approach. Do not fill the gap by copying a skill from GitHub, a web page, or another project.
