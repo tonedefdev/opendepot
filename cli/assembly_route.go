@@ -56,7 +56,8 @@ type routeOptions struct {
 // payload, and which tool names delegate to a subagent or load a skill. delegation maps each delegation tool name to
 // the argument field that names its target. nestedCall reads the tool name and arguments from the toolCall object
 // when the payload has one. An empty caller field means the harness payload carries no agent identity, so the caller
-// is always the root.
+// is always the root. fileTool names the tool that reads a file, and fileArg the argument that holds its path; a read
+// of a SKILL.md under .agents/skills/<name>/ is a skill invocation of <name>.
 type routeHarness struct {
 	tool       string
 	args       string
@@ -65,6 +66,8 @@ type routeHarness struct {
 	delegation map[string]string
 	skill      string
 	skillArg   string
+	fileTool   string
+	fileArg    string
 }
 
 // routeHarnesses maps each hook format to its payload fields. The grok-hook format also reads Antigravity payloads,
@@ -83,6 +86,7 @@ var routeHarnesses = map[string]routeHarness{
 	routeFormatGrok: {
 		tool: "tool_name", args: "tool_input", nestedCall: true,
 		delegation: map[string]string{"spawn_subagent": "subagent_type", "invoke_subagent": "TypeName"},
+		fileTool:   "read_file", fileArg: "Path",
 	},
 }
 
@@ -340,6 +344,14 @@ func readRouteCall(in *bufio.Reader, format, root string) (routeCall, string) {
 		}
 
 		return routeCall{caller: caller, target: target, skill: true}, ""
+	case h.fileTool != "" && name == h.fileTool:
+		path, _ := args[h.fileArg].(string)
+		skill, ok := skillFromPath(path)
+		if !ok {
+			return routeCall{pass: true}, ""
+		}
+
+		return routeCall{caller: caller, target: skill, skill: true}, ""
 	case looksLikeDelegation(name):
 		return routeCall{}, fmt.Sprintf("tool %q looks like a delegation or skill call but is not a known one; the route fails closed", name)
 	default:
@@ -359,6 +371,19 @@ func routeToolCall(payload map[string]any, h routeHarness) (string, map[string]a
 	name, _ := payload[h.tool].(string)
 	args, _ := payload[h.args].(map[string]any)
 	return name, args
+}
+
+// skillFromPath returns the skill name when p is a SKILL.md file whose parent directory sits under an .agents/skills
+// directory, for example <any dirs>/.agents/skills/<name>/SKILL.md. It compares whole path segments, so a folder such
+// as skills-old, a file such as SKILL.md.txt, or a prefix such as x.agents does not match.
+func skillFromPath(p string) (string, bool) {
+	segs := strings.Split(filepath.ToSlash(filepath.Clean(p)), "/")
+	n := len(segs)
+	if n < 4 || segs[n-1] != "SKILL.md" || segs[n-3] != "skills" || segs[n-4] != ".agents" {
+		return "", false
+	}
+
+	return segs[n-2], true
 }
 
 // looksLikeDelegation reports whether a tool name reads like a subagent or skill call. Such a name that the route does

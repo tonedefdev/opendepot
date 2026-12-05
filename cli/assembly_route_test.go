@@ -473,6 +473,8 @@ func TestRouteHookPayloadDecisions(t *testing.T) {
 	doc := routeDoc()
 	doc.Nodes = append(doc.Nodes, agentassembly.Node{
 		ID: "rogue", Kind: agentassembly.KindAgent, Ref: agentassembly.Ref{Namespace: "acme", Name: "rogue", Version: "1.0.0"}, Label: "Rogue",
+	}, agentassembly.Node{
+		ID: "secrets", Kind: agentassembly.KindSkill, Ref: agentassembly.Ref{Namespace: "acme", Name: "secrets", Version: "1.0.0"}, Label: "Secrets",
 	})
 
 	tests := []struct {
@@ -635,6 +637,70 @@ func TestRouteHookPayloadDecisions(t *testing.T) {
 			stdin:      `{"toolCall":{"name":"invoke_subagent","args":{"Prompt":"p","Role":"r"}}}`,
 			wantCode:   routeExitDeny,
 			wantReason: []string{"fails closed"},
+		},
+		{
+			name:     "antigravity read_file of a declared skill from root is allowed",
+			format:   routeFormatGrok,
+			root:     routePlanner,
+			stdin:    `{"toolCall":{"name":"read_file","args":{"Path":"/work/.agents/skills/notes/SKILL.md"}}}`,
+			wantCode: routeExitAllow,
+		},
+		{
+			name:       "antigravity read_file of an undeclared skill is denied and names skill and caller",
+			format:     routeFormatGrok,
+			root:       routePlanner,
+			stdin:      `{"toolCall":{"name":"read_file","args":{"Path":"/work/.agents/skills/secrets/SKILL.md"}}}`,
+			wantCode:   routeExitDeny,
+			wantReason: []string{"secrets", "planner"},
+		},
+		{
+			name:     "antigravity ordinary read_file passes through",
+			format:   routeFormatGrok,
+			root:     routePlanner,
+			stdin:    `{"toolCall":{"name":"read_file","args":{"Path":"/work/README.md"}}}`,
+			wantCode: routeExitAllow,
+		},
+		{
+			name:     "antigravity read_file without a path passes through",
+			format:   routeFormatGrok,
+			root:     routePlanner,
+			stdin:    `{"toolCall":{"name":"read_file","args":{}}}`,
+			wantCode: routeExitAllow,
+		},
+		{
+			name:     "antigravity read_file of a non-SKILL.md file under .agents/skills passes through",
+			format:   routeFormatGrok,
+			root:     routePlanner,
+			stdin:    `{"toolCall":{"name":"read_file","args":{"Path":"/work/.agents/skills/secrets/notes.md"}}}`,
+			wantCode: routeExitAllow,
+		},
+		{
+			name:     "antigravity read_file of SKILL.md.txt under .agents/skills passes through",
+			format:   routeFormatGrok,
+			root:     routePlanner,
+			stdin:    `{"toolCall":{"name":"read_file","args":{"Path":"/work/.agents/skills/secrets/SKILL.md.txt"}}}`,
+			wantCode: routeExitAllow,
+		},
+		{
+			name:     "antigravity read_file of a SKILL.md outside .agents/skills passes through",
+			format:   routeFormatGrok,
+			root:     routePlanner,
+			stdin:    `{"toolCall":{"name":"read_file","args":{"Path":"/work/docs/secrets/SKILL.md"}}}`,
+			wantCode: routeExitAllow,
+		},
+		{
+			name:     "antigravity read_file under a folder that only starts with skills passes through",
+			format:   routeFormatGrok,
+			root:     routePlanner,
+			stdin:    `{"toolCall":{"name":"read_file","args":{"Path":"/work/.agents/skills-old/secrets/SKILL.md"}}}`,
+			wantCode: routeExitAllow,
+		},
+		{
+			name:     "antigravity read_file under a dotted prefix to .agents passes through",
+			format:   routeFormatGrok,
+			root:     routePlanner,
+			stdin:    `{"toolCall":{"name":"read_file","args":{"Path":"/work/x.agents/skills/secrets/SKILL.md"}}}`,
+			wantCode: routeExitAllow,
 		},
 	}
 
