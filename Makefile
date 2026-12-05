@@ -190,6 +190,11 @@ test-e2e:
 	  $(MAKE) -C services/$$svc test-e2e || exit 1; \
 	done
 
+## Run the CLI harness mock tier and the live copilot harness run (local login required; not run in CI)
+.PHONY: test-live-harness
+test-live-harness:
+	go test -tags liveharness ./cli/ -run Live -count=1 -v
+
 GO_WORK_MODULES = $(shell go work edit -json | python3 -c 'import sys,json; print(" ".join(d["DiskPath"] for d in json.load(sys.stdin)["Use"]))')
 
 # Module paths are interpolated into shell loops, so every go.work module path is validated before use.
