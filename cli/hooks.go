@@ -20,12 +20,12 @@ const hookOwnedPrefix = "opendepot assembly route"
 var hookArgPattern = regexp.MustCompile(`^[A-Za-z0-9._/:-]+$`)
 
 // hookWriter describes how one harness reads its project hook file. merge returns the file content with the owned
-// handlers replaced by commands, or nil when the file should not exist.
+// handlers replaced by command, or nil when the file should not exist.
 type hookWriter struct {
 	path   string
 	format string
 	notice string
-	merge  func(existing []byte, commands []string) ([]byte, error)
+	merge  func(existing []byte, command string) ([]byte, error)
 }
 
 // hookWriters maps each harness that has a verified hook writer to that writer. A hook block for any other harness
@@ -36,44 +36,66 @@ var hookWriters = map[string]hookWriter{
 	targetCodex:   codexHookWriter,
 }
 
-// routeCommands returns one assembly route handler command for each delegates or retry link in the assembly. The
-// digest is recorded in each command, so a changed assembly.json denies with digest_mismatch until apply runs again.
-func (a *app) routeCommands(assembly, format string) ([]string, error) {
+// routeCommand returns the assembly route handler command that every gated tool shares. The command names no caller
+// and no target. The route reads both from the harness payload on stdin, and it falls back to the root when the
+// payload has no agent identity. The digest is recorded in the command, so a changed assembly.json denies with
+// digest_mismatch until apply runs again.
+func (a *app) routeCommand(assembly, format string) (string, error) {
 	if err := a.ensureNoSymlinks(assembly); err != nil {
-		return nil, err
+		return "", err
 	}
 
 	raw, err := os.ReadFile(a.path(assembly))
 	if err != nil {
-		return nil, fmt.Errorf("read assembly %s: %w", assembly, err)
+		return "", fmt.Errorf("read assembly %s: %w", assembly, err)
 	}
 
 	var m agentassembly.AssemblyManifest
 	if err := json.Unmarshal(raw, &m); err != nil {
-		return nil, fmt.Errorf("parse assembly %s: %w", assembly, err)
+		return "", fmt.Errorf("parse assembly %s: %w", assembly, err)
 	}
 
 	if m.Digest == "" {
-		return nil, fmt.Errorf("assembly %s has no digest; re-export it", assembly)
+		return "", fmt.Errorf("assembly %s has no digest; re-export it", assembly)
 	}
 
-	var commands []string
-	for _, l := range m.Graph.Links {
-		if l.Type != agentassembly.LinkDelegates && l.Type != agentassembly.LinkRetry {
-			continue
-		}
-
-		for _, v := range []string{assembly, m.Digest, l.From, l.To, l.ID} {
-			if !hookArgPattern.MatchString(v) {
-				return nil, fmt.Errorf("assembly %s: value %q cannot be used in a hook command", assembly, v)
-			}
-		}
-
-		commands = append(commands, fmt.Sprintf("%s --assembly %s --digest %s --from %s --to %s --link %s --format %s",
-			hookOwnedPrefix, assembly, m.Digest, l.From, l.To, l.ID, format))
+	root, err := hookRoot(m.Graph)
+	if err != nil {
+		return "", fmt.Errorf("assembly %s: %w", assembly, err)
 	}
 
-	return commands, nil
+	for _, v := range []string{assembly, m.Digest, root} {
+		if !hookArgPattern.MatchString(v) {
+			return "", fmt.Errorf("assembly %s: value %q cannot be used in a hook command", assembly, v)
+		}
+	}
+
+	return fmt.Sprintf("%s --assembly %s --digest %s --root %s --format %s",
+		hookOwnedPrefix, assembly, m.Digest, root, format), nil
+}
+
+// hookRoot returns the entry agent of the graph: the single agent with no incoming delegates or retry link. Any other
+// count is an error, because the route would have no caller for a payload that carries no agent identity.
+func hookRoot(g agentassembly.Document) (string, error) {
+	called := map[string]bool{}
+	for _, l := range g.Links {
+		if l.Type == agentassembly.LinkDelegates || l.Type == agentassembly.LinkRetry {
+			called[l.To] = true
+		}
+	}
+
+	var roots []string
+	for _, n := range g.Nodes {
+		if n.Kind == agentassembly.KindAgent && !called[n.ID] {
+			roots = append(roots, n.ID)
+		}
+	}
+
+	if len(roots) != 1 {
+		return "", fmt.Errorf("found %d agents with no incoming delegates or retry link, want exactly 1 root agent", len(roots))
+	}
+
+	return roots[0], nil
 }
 
 // isOwnedHook reports whether a hook handler is one that OpenDepot wrote.
@@ -164,10 +186,10 @@ func hookArray(obj map[string]any, key, path string) ([]any, error) {
 	return arr, nil
 }
 
-// mergeMatcherHooks merges the handlers into the matcher groups under hooks.PreToolUse. Owned handlers are removed
-// from every group, groups emptied by that removal are dropped, and foreign groups are kept as written. The commands
-// go into one new group with the matcher.
-func mergeMatcherHooks(path, matcher string, existing []byte, commands []string) ([]byte, error) {
+// mergeMatcherHooks merges the handler into the matcher groups under hooks.PreToolUse. Owned handlers are removed
+// from every group, groups emptied by that removal are dropped, and foreign groups are kept as written. The command
+// goes into one new group with the matcher.
+func mergeMatcherHooks(path, matcher string, existing []byte, command string) ([]byte, error) {
 	root, err := parseHookJSON(path, existing)
 	if err != nil {
 		return nil, err
@@ -214,14 +236,7 @@ func mergeMatcherHooks(path, matcher string, existing []byte, commands []string)
 		kept = append(kept, group)
 	}
 
-	if len(commands) > 0 {
-		handlers := make([]any, 0, len(commands))
-		for _, c := range commands {
-			handlers = append(handlers, map[string]any{"type": "command", "command": c})
-		}
-
-		kept = append(kept, map[string]any{"matcher": matcher, "hooks": handlers})
-	}
+	kept = append(kept, map[string]any{"matcher": matcher, "hooks": []any{map[string]any{"type": "command", "command": command}}})
 
 	if len(kept) == 0 {
 		delete(hooks, "PreToolUse")

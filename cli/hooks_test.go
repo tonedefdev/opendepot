@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,14 +13,14 @@ const testHookDigest = "sha256:abc123"
 
 func TestMergeMatcherHooksKeepsForeignAndIsIdempotent(t *testing.T) {
 	existing := `{"theme":"dark","hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"lint.sh"}]},{"matcher":"Agent","hooks":[{"type":"command","command":"opendepot assembly route --assembly old.json"}]}]}}`
-	commands := []string{"opendepot assembly route --assembly assembly.json --digest " + testHookDigest + " --from a --to b --link l1 --format claude"}
+	command := "opendepot assembly route --assembly assembly.json --digest " + testHookDigest + " --root a --format claude"
 
-	first, err := mergeMatcherHooks(claudeHookPath, claudeHookMatcher, []byte(existing), commands)
+	first, err := mergeMatcherHooks(claudeHookPath, claudeHookMatcher, []byte(existing), command)
 	if err != nil {
 		t.Fatalf("merge: %v", err)
 	}
 
-	for _, want := range []string{"lint.sh", `"theme": "dark"`, "--link l1"} {
+	for _, want := range []string{"lint.sh", `"theme": "dark"`, "--root a"} {
 		if !strings.Contains(string(first), want) {
 			t.Fatalf("merged file missing %q:\n%s", want, first)
 		}
@@ -29,7 +30,7 @@ func TestMergeMatcherHooksKeepsForeignAndIsIdempotent(t *testing.T) {
 		t.Fatalf("owned handler from the previous apply was kept:\n%s", first)
 	}
 
-	second, err := mergeMatcherHooks(claudeHookPath, claudeHookMatcher, first, commands)
+	second, err := mergeMatcherHooks(claudeHookPath, claudeHookMatcher, first, command)
 	if err != nil {
 		t.Fatalf("second merge: %v", err)
 	}
@@ -41,15 +42,15 @@ func TestMergeMatcherHooksKeepsForeignAndIsIdempotent(t *testing.T) {
 
 func TestMergeCopilotHooksReplacesOwnedEntries(t *testing.T) {
 	existing := `{"version":1,"hooks":{"preToolUse":[{"type":"command","bash":"echo hi"},{"type":"command","matcher":"task","bash":"opendepot assembly route --assembly old.json"}]}}`
-	commands := []string{"opendepot assembly route --assembly assembly.json --digest " + testHookDigest + " --from a --to b --link l1 --format copilot"}
+	command := "opendepot assembly route --assembly assembly.json --digest " + testHookDigest + " --root a --format copilot"
 
-	out, err := mergeCopilotHooks([]byte(existing), commands)
+	out, err := mergeCopilotHooks([]byte(existing), command)
 	if err != nil {
 		t.Fatalf("merge: %v", err)
 	}
 
 	got := string(out)
-	if !strings.Contains(got, "echo hi") || !strings.Contains(got, "--link l1") {
+	if !strings.Contains(got, "echo hi") || !strings.Contains(got, "--root a") {
 		t.Fatalf("merged file is wrong:\n%s", got)
 	}
 
@@ -59,19 +60,21 @@ func TestMergeCopilotHooksReplacesOwnedEntries(t *testing.T) {
 }
 
 func TestMergeCopilotHooksNewFileGetsVersion(t *testing.T) {
-	commands := []string{"opendepot assembly route --assembly assembly.json --digest " + testHookDigest + " --from a --to b --link l1 --format copilot"}
+	command := "opendepot assembly route --assembly assembly.json --digest " + testHookDigest + " --root a --format copilot"
 
-	out, err := mergeCopilotHooks(nil, commands)
+	out, err := mergeCopilotHooks(nil, command)
 	if err != nil {
 		t.Fatalf("merge: %v", err)
 	}
 
-	if !strings.Contains(string(out), `"version": 1`) || !strings.Contains(string(out), `"matcher": "task"`) {
-		t.Fatalf("new file is wrong:\n%s", out)
+	got := string(out)
+	if !strings.Contains(got, `"version": 1`) || !strings.Contains(got, `"matcher": "task"`) || !strings.Contains(got, `"matcher": "skill"`) {
+		t.Fatalf("new file is wrong:\n%s", got)
 	}
 }
 
 func TestParseHookJSONRejectsInvalidFiles(t *testing.T) {
+	command := "opendepot assembly route --assembly assembly.json --digest " + testHookDigest + " --root a --format claude"
 	for name, content := range map[string]string{
 		"truncated":        "{",
 		"trailing data":    `{"hooks":{}} x`,
@@ -79,7 +82,7 @@ func TestParseHookJSONRejectsInvalidFiles(t *testing.T) {
 		"hooks not object": `{"hooks":[]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := mergeMatcherHooks(claudeHookPath, claudeHookMatcher, []byte(content), nil)
+			_, err := mergeMatcherHooks(claudeHookPath, claudeHookMatcher, []byte(content), command)
 			if err == nil {
 				t.Fatalf("merge of %q succeeded, want an error", content)
 			}
@@ -87,45 +90,94 @@ func TestParseHookJSONRejectsInvalidFiles(t *testing.T) {
 	}
 }
 
-func TestRouteCommandsOneHandlerPerLink(t *testing.T) {
-	dir := t.TempDir()
-	body := `{"digest":"` + testHookDigest + `","graph":{"links":[` +
-		`{"id":"l1","from":"a","to":"b","type":"delegates"},` +
-		`{"id":"l2","from":"b","to":"c","type":"retry"}]}}`
+func writeRouteAssembly(t *testing.T, dir, body string) {
+	t.Helper()
 	if err := os.WriteFile(filepath.Join(dir, "assembly.json"), []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
+}
 
-	cmds, err := (&app{dir: dir}).routeCommands("assembly.json", routeFormatClaude)
+func TestRouteCommandDerivesRootFromGraph(t *testing.T) {
+	dir := t.TempDir()
+	body := `{"digest":"` + testHookDigest + `","graph":{` +
+		`"nodes":[{"id":"a","kind":"agent"},{"id":"b","kind":"agent"},{"id":"c","kind":"agent"},{"id":"s","kind":"skill"}],` +
+		`"links":[{"id":"l1","from":"a","to":"b","type":"delegates"},{"id":"l2","from":"b","to":"c","type":"retry"},{"id":"l3","from":"a","to":"s","type":"uses"}]}}`
+	writeRouteAssembly(t, dir, body)
+
+	cmd, err := (&app{dir: dir}).routeCommand("assembly.json", routeFormatClaude)
 	if err != nil {
-		t.Fatalf("routeCommands: %v", err)
+		t.Fatalf("routeCommand: %v", err)
 	}
 
-	if len(cmds) != 2 {
-		t.Fatalf("got %d commands, want 2: %v", len(cmds), cmds)
-	}
-
-	for _, c := range cmds {
-		if !strings.HasPrefix(c, hookOwnedPrefix) || !strings.Contains(c, "--digest "+testHookDigest) {
-			t.Fatalf("command %q is missing the owned prefix or the digest", c)
-		}
+	want := hookOwnedPrefix + " --assembly assembly.json --digest " + testHookDigest + " --root a --format claude"
+	if cmd != want {
+		t.Fatalf("command = %q, want %q", cmd, want)
 	}
 }
 
-func TestRouteCommandsRejectsMissingDigestAndUnsafeValues(t *testing.T) {
+func TestRouteCommandForRootWithoutLinksHasNoTarget(t *testing.T) {
+	dir := t.TempDir()
+	body := `{"digest":"` + testHookDigest + `","graph":{"nodes":[{"id":"solo","kind":"agent"}],"links":[]}}`
+	writeRouteAssembly(t, dir, body)
+
+	cmd, err := (&app{dir: dir}).routeCommand("assembly.json", routeFormatCopilot)
+	if err != nil {
+		t.Fatalf("routeCommand: %v", err)
+	}
+
+	if !strings.Contains(cmd, "--root solo") || strings.Contains(cmd, "--to") {
+		t.Fatalf("command %q must name the root and no fixed target", cmd)
+	}
+}
+
+func TestRouteCommandRejectsAmbiguousOrUnsafeRoot(t *testing.T) {
 	for name, body := range map[string]string{
-		"missing digest": `{"graph":{"links":[{"id":"l1","from":"a","to":"b","type":"delegates"}]}}`,
-		"unsafe node":    `{"digest":"` + testHookDigest + `","graph":{"links":[{"id":"l1","from":"a b","to":"b","type":"delegates"}]}}`,
+		"missing digest": `{"graph":{"nodes":[{"id":"a","kind":"agent"}],"links":[]}}`,
+		"two roots":      `{"digest":"` + testHookDigest + `","graph":{"nodes":[{"id":"a","kind":"agent"},{"id":"b","kind":"agent"}],"links":[]}}`,
+		"no agent":       `{"digest":"` + testHookDigest + `","graph":{"nodes":[{"id":"s","kind":"skill"}],"links":[]}}`,
+		"unsafe root":    `{"digest":"` + testHookDigest + `","graph":{"nodes":[{"id":"a b","kind":"agent"}],"links":[]}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
-			if err := os.WriteFile(filepath.Join(dir, "assembly.json"), []byte(body), 0o644); err != nil {
-				t.Fatal(err)
-			}
+			writeRouteAssembly(t, dir, body)
 
-			if _, err := (&app{dir: dir}).routeCommands("assembly.json", routeFormatClaude); err == nil {
-				t.Fatal("routeCommands succeeded, want an error")
+			if _, err := (&app{dir: dir}).routeCommand("assembly.json", routeFormatClaude); err == nil {
+				t.Fatal("routeCommand succeeded, want an error")
 			}
 		})
 	}
+}
+
+func TestApplyWritesHookForRootWithoutLinks(t *testing.T) {
+	isolateHome(t)
+	reg := newFakeRegistry(t)
+	publishStandard(t, reg)
+	dir := t.TempDir()
+	writeHookProject(t, dir, reg.host, `"copilot"`, "\nhook \"copilot\" {\n  assembly = \"assembly.json\"\n}\n")
+	writeRouteAssembly(t, dir, `{"digest":"`+testHookDigest+`","graph":{"nodes":[{"id":"solo","kind":"agent"}],"links":[]}}`)
+
+	if err := testApp(reg, dir).applyProject(context.Background(), applyOptions{}); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+
+	got := readFile(t, filepath.Join(dir, copilotHookPath))
+	if !strings.Contains(got, "--root solo") || !strings.Contains(got, `"matcher": "skill"`) || strings.Contains(got, "--to") {
+		t.Fatalf("hook for a root without links is wrong:\n%s", got)
+	}
+}
+
+func TestApplyRejectsAmbiguousHookRoot(t *testing.T) {
+	isolateHome(t)
+	reg := newFakeRegistry(t)
+	publishStandard(t, reg)
+	dir := t.TempDir()
+	writeHookProject(t, dir, reg.host, `"copilot"`, "\nhook \"copilot\" {\n  assembly = \"assembly.json\"\n}\n")
+	writeRouteAssembly(t, dir, `{"digest":"`+testHookDigest+`","graph":{"nodes":[{"id":"a","kind":"agent"},{"id":"b","kind":"agent"}],"links":[]}}`)
+
+	err := testApp(reg, dir).applyProject(context.Background(), applyOptions{})
+	if err == nil || !strings.Contains(err.Error(), "root agent") {
+		t.Fatalf("apply error = %v, want one naming the root agent", err)
+	}
+
+	assertNoWrites(t, dir)
 }

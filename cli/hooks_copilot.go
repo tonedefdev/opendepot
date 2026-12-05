@@ -3,8 +3,9 @@ package main
 // copilotHookPath is the project hook file that Copilot reads from .github/hooks.
 const copilotHookPath = ".github/hooks/opendepot.json"
 
-// copilotHookMatcher is the Copilot tool name for a subagent call.
-const copilotHookMatcher = "task"
+// copilotHookMatchers are the Copilot tool names that the route gates: "task" for a subagent call and "skill" for a
+// skill invocation. The payload names the target, so one command serves both.
+var copilotHookMatchers = []string{"task", "skill"}
 
 var copilotHookWriter = hookWriter{
 	path:   copilotHookPath,
@@ -13,8 +14,8 @@ var copilotHookWriter = hookWriter{
 }
 
 // mergeCopilotHooks replaces the owned preToolUse entries in the Copilot hook file. Copilot has no matcher groups, so
-// each handler is one entry that carries its own matcher.
-func mergeCopilotHooks(existing []byte, commands []string) ([]byte, error) {
+// each gated tool gets one entry that carries its own matcher.
+func mergeCopilotHooks(existing []byte, command string) ([]byte, error) {
 	root, err := parseHookJSON(copilotHookPath, existing)
 	if err != nil {
 		return nil, err
@@ -37,23 +38,15 @@ func mergeCopilotHooks(existing []byte, commands []string) ([]byte, error) {
 		}
 	}
 
-	for _, c := range commands {
-		kept = append(kept, map[string]any{"type": "command", "matcher": copilotHookMatcher, "bash": c})
+	for _, m := range copilotHookMatchers {
+		kept = append(kept, map[string]any{"type": "command", "matcher": m, "bash": command})
 	}
 
-	if len(kept) == 0 {
-		delete(hooks, "preToolUse")
-	} else {
-		hooks["preToolUse"] = kept
-	}
+	hooks["preToolUse"] = kept
 
-	if len(hooks) == 0 {
-		delete(root, "hooks")
-	} else {
-		root["hooks"] = hooks
-	}
+	root["hooks"] = hooks
 
-	if _, ok := root["version"]; !ok && len(commands) > 0 {
+	if _, ok := root["version"]; !ok {
 		root["version"] = 1
 	}
 

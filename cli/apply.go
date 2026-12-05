@@ -29,7 +29,7 @@ func (a *app) planHooks(hooks []hookEntry, staged []*stagedEntry) ([]plannedHook
 			return nil, fmt.Errorf("hook %q has no agent or agent_skill installed for %s; add %s to the opendepot targets", h.harness, h.harness, h.harness)
 		}
 
-		commands, err := a.routeCommands(h.assembly, w.format)
+		command, err := a.routeCommand(h.assembly, w.format)
 		if err != nil {
 			return nil, fmt.Errorf("hook %q: %w", h.harness, err)
 		}
@@ -43,7 +43,7 @@ func (a *app) planHooks(hooks []hookEntry, staged []*stagedEntry) ([]plannedHook
 			return nil, err
 		}
 
-		content, err := w.merge(existing, commands)
+		content, err := w.merge(existing, command)
 		if err != nil {
 			return nil, fmt.Errorf("hook %q: %w", h.harness, err)
 		}

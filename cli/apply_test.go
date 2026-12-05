@@ -1015,7 +1015,7 @@ agent_skill "lint" {
 
 func writeHookAssembly(t *testing.T, dir string) {
 	t.Helper()
-	body := `{"digest":"` + testHookDigest + `","graph":{"links":[{"id":"l1","from":"a","to":"b","type":"delegates"}]}}`
+	body := `{"digest":"` + testHookDigest + `","graph":{"nodes":[{"id":"a","kind":"agent"},{"id":"b","kind":"agent"}],"links":[{"id":"l1","from":"a","to":"b","type":"delegates"}]}}`
 	if err := os.WriteFile(filepath.Join(dir, "assembly.json"), []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
