@@ -211,7 +211,7 @@ func TestRoundTripAgentAssemblyExport(t *testing.T) {
 			worker:     ".agents/agents/worker.md",
 			installed:  []string{".agents/agents/planner.md", ".agents/agents/worker.md"},
 			hook:       ".agents/hooks.json",
-			format:     routeFormatGrok,
+			format:     routeFormatAntigravity,
 			denyMarker: `"decision":"deny"`,
 			delegate:   `{"toolCall":{"name":"invoke_subagent","args":{"TypeName":"worker"}}}`,
 			rogue:      `{"toolCall":{"name":"invoke_subagent","args":{"TypeName":"rogue"}}}`,
