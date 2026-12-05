@@ -25,7 +25,7 @@ func TestApplyWritesGrokHookAtProjectPath(t *testing.T) {
 	}
 
 	hook := readFile(t, filepath.Join(dir, grokHookPath))
-	for _, want := range []string{`"PreToolUse"`, `"matcher": "spawn_subagent"`, "--format grok-hook", "--digest " + testHookDigest} {
+	for _, want := range []string{`"PreToolUse"`, `"matcher": "spawn_subagent|read_file"`, "--format grok-hook", "--digest " + testHookDigest} {
 		if !strings.Contains(hook, want) {
 			t.Fatalf("grok hook is missing %q:\n%s", want, hook)
 		}

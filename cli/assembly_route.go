@@ -57,7 +57,7 @@ type routeOptions struct {
 // the argument field that names its target. nestedCall reads the tool name and arguments from the toolCall object
 // when the payload has one. An empty caller field means the harness payload carries no agent identity, so the caller
 // is always the root. fileTool names the tool that reads a file, and fileArg the argument that holds its path; a read
-// of a SKILL.md under .agents/skills/<name>/ is a skill invocation of <name>.
+// of a SKILL.md under .agents/skills/<name>/ or .grok/skills/<name>/ is a skill invocation of <name>.
 type routeHarness struct {
 	tool       string
 	args       string
@@ -377,12 +377,12 @@ func routeToolCall(payload map[string]any, h routeHarness) (string, map[string]a
 }
 
 // skillFromPath returns the skill name when p is a SKILL.md file whose parent directory sits under an .agents/skills
-// directory, for example <any dirs>/.agents/skills/<name>/SKILL.md. It compares whole path segments, so a folder such
-// as skills-old, a file such as SKILL.md.txt, or a prefix such as x.agents does not match.
+// or .grok/skills directory, for example <any dirs>/.agents/skills/<name>/SKILL.md. It compares whole path segments, so
+// a folder such as skills-old, a file such as SKILL.md.txt, or a prefix such as x.agents does not match.
 func skillFromPath(p string) (string, bool) {
 	segs := strings.Split(filepath.ToSlash(filepath.Clean(p)), "/")
 	n := len(segs)
-	if n < 4 || segs[n-1] != "SKILL.md" || segs[n-3] != "skills" || segs[n-4] != ".agents" {
+	if n < 4 || segs[n-1] != "SKILL.md" || segs[n-3] != "skills" || (segs[n-4] != ".agents" && segs[n-4] != ".grok") {
 		return "", false
 	}
 

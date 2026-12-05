@@ -702,6 +702,35 @@ func TestRouteHookPayloadDecisions(t *testing.T) {
 			stdin:    `{"toolCall":{"name":"read_file","args":{"Path":"/work/x.agents/skills/secrets/SKILL.md"}}}`,
 			wantCode: routeExitAllow,
 		},
+		{
+			name:     "grok read_file of a declared skill under .grok/skills from root is allowed",
+			format:   routeFormatGrok,
+			root:     routePlanner,
+			stdin:    `{"tool_name":"read_file","tool_input":{"Path":"/work/.grok/skills/notes/SKILL.md"}}`,
+			wantCode: routeExitAllow,
+		},
+		{
+			name:       "grok read_file of an undeclared skill under .grok/skills is denied and names skill and caller",
+			format:     routeFormatGrok,
+			root:       routePlanner,
+			stdin:      `{"tool_name":"read_file","tool_input":{"Path":"/work/.grok/skills/secrets/SKILL.md"}}`,
+			wantCode:   routeExitAllow,
+			wantReason: []string{"secrets", "planner"},
+		},
+		{
+			name:     "grok read_file of a non-SKILL.md file under .grok/skills passes through",
+			format:   routeFormatGrok,
+			root:     routePlanner,
+			stdin:    `{"tool_name":"read_file","tool_input":{"Path":"/work/.grok/skills/secrets/notes.md"}}`,
+			wantCode: routeExitAllow,
+		},
+		{
+			name:     "grok read_file of a SKILL.md under .grok/skills-old passes through",
+			format:   routeFormatGrok,
+			root:     routePlanner,
+			stdin:    `{"tool_name":"read_file","tool_input":{"Path":"/work/.grok/skills-old/secrets/SKILL.md"}}`,
+			wantCode: routeExitAllow,
+		},
 	}
 
 	for _, tt := range tests {
