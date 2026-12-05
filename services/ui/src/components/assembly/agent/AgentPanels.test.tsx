@@ -169,6 +169,21 @@ describe("ExportAgentDialog", () => {
     Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: revokeObjectURL });
   });
 
+  async function chooseHarness(name: string) {
+    const select = screen.getByTestId("agent-export-target-input");
+    fireEvent.mouseDown(select.parentElement?.querySelector('[role="combobox"]') ?? select);
+    fireEvent.click(await screen.findByRole("option", { name }));
+  }
+
+  it("does not preselect a harness and blocks export until one is chosen", () => {
+    render(<ExportAgentDialog open doc={doc} onClose={vi.fn()} />);
+
+    expect((screen.getByTestId("agent-export-target-input") as HTMLInputElement).value).toBe("");
+    expect(screen.getByText("Choose a harness to export.")).toBeTruthy();
+    expect((screen.getByTestId("agent-export-run") as HTMLButtonElement).disabled).toBe(true);
+    expect(exportAgentAssembly).not.toHaveBeenCalled();
+  });
+
   it("downloads the ZIP on success", async () => {
     const blob = new Blob(["zip"], { type: "application/zip" });
     vi.mocked(exportAgentAssembly).mockResolvedValue({ blob, filename: "agent-assembly.zip" });
@@ -176,6 +191,7 @@ describe("ExportAgentDialog", () => {
     const onClose = vi.fn();
 
     render(<ExportAgentDialog open doc={doc} onClose={onClose} />);
+    await chooseHarness("copilot");
     fireEvent.click(screen.getByTestId("agent-export-run"));
 
     await waitFor(() => expect(clickSpy).toHaveBeenCalled());
@@ -193,9 +209,7 @@ describe("ExportAgentDialog", () => {
     const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
 
     render(<ExportAgentDialog open doc={doc} onClose={vi.fn()} />);
-    const select = screen.getByTestId("agent-export-target-input");
-    fireEvent.mouseDown(select.parentElement?.querySelector('[role="combobox"]') ?? select);
-    fireEvent.click(await screen.findByRole("option", { name: "agents-md" }));
+    await chooseHarness("agents-md");
     fireEvent.click(screen.getByTestId("agent-export-run"));
 
     await waitFor(() => expect(exportAgentAssembly).toHaveBeenCalledWith({ ...doc, target: "agents-md" }));
@@ -213,6 +227,7 @@ describe("ExportAgentDialog", () => {
     const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
 
     render(<ExportAgentDialog open doc={doc} onClose={vi.fn()} />);
+    await chooseHarness("copilot");
     fireEvent.click(screen.getByTestId("agent-export-run"));
 
     expect((await screen.findByTestId("agent-export-error")).textContent).toContain("The graph has 1 error.");
@@ -228,6 +243,7 @@ describe("ExportAgentDialog", () => {
     const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
 
     render(<ExportAgentDialog open doc={doc} onClose={vi.fn()} />);
+    await chooseHarness("copilot");
     fireEvent.click(screen.getByTestId("agent-export-run"));
     await screen.findByTestId("agent-export-error");
     fireEvent.click(screen.getByTestId("agent-export-run"));

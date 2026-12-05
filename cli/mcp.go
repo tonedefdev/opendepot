@@ -29,6 +29,12 @@ var mcpNamedPaths = map[string]string{
 	targetCodex:   mcp.CodexConfigPath,
 }
 
+// mcpUserPaths maps the mcp_server targets that support scope = "user" to config files relative to the home directory.
+var mcpUserPaths = map[string]string{
+	targetCopilot: mcp.CopilotUserConfigPath,
+	targetClaude:  mcp.ClaudeUserConfigPath,
+}
+
 // managedNamePattern matches a client key that pkg/mcp treats as managed.
 var managedNamePattern = regexp.MustCompile(`^opendepot-[a-z0-9][a-z0-9-]*$`)
 

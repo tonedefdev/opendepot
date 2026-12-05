@@ -26,6 +26,7 @@ describe("buildAgentConfigSnippet", () => {
 agent "gh-actions-debug" {
   source = "localhost:8443/opendepot-system/gh-actions-debug"
   version = "0.9.0"
+  scope = "project"
 }
 `);
   });
@@ -44,6 +45,7 @@ agent "gh-actions-debug" {
 
 agent_skill "ui-demo" {
   source = "localhost:8443/opendepot-system/ui-demo"
+  scope = "project"
 }
 `);
   });
@@ -79,10 +81,22 @@ agent_skill "ui-demo" {
       namespace: "acme",
       name: "code-review",
       registryHost: "registry.example.com",
-      targets: ["agentsmd", "codex"],
+      targets: ["agents-md", "codex"],
     });
 
-    expect(snippet).toContain('targets = ["codex", "agentsmd"]');
+    expect(snippet).toContain('targets = ["codex", "agents-md"]');
+  });
+
+  it("emits every supported harness in display order", () => {
+    const snippet = buildAgentConfigSnippet({
+      kind: "skill",
+      namespace: "acme",
+      name: "code-review",
+      registryHost: "registry.example.com",
+      targets: ["antigravity", "grok", "agents-md", "codex", "copilot", "claude"],
+    });
+
+    expect(snippet).toContain('targets = ["claude", "copilot", "codex", "grok", "antigravity", "agents-md"]');
   });
 
   it("falls back to claude when no targets are selected", () => {
@@ -114,7 +128,7 @@ describe("AgentConfigSnippet target selector", () => {
     const labels = within(screen.getByRole("group", { name: "Target platforms" }))
       .getAllByRole("button")
       .map((button) => button.textContent);
-    expect(labels).toEqual(["Claude", "Copilot", "OpenAI", "Generic"]);
+    expect(labels).toEqual(["Claude", "Copilot", "OpenAI", "Grok", "Antigravity", "Generic"]);
     expect(screen.getByRole("button", { name: "Claude" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByRole("button", { name: "Copilot" }).getAttribute("aria-pressed")).toBe("false");
     expect(pre()).toContain('targets = ["claude"]');
@@ -134,7 +148,7 @@ describe("AgentConfigSnippet target selector", () => {
     expect(pre()).toContain('targets = ["copilot", "codex"]');
 
     fireEvent.click(screen.getByRole("button", { name: "Generic" }));
-    expect(pre()).toContain('targets = ["copilot", "codex", "agentsmd"]');
+    expect(pre()).toContain('targets = ["copilot", "codex", "agents-md"]');
   });
 
   it("keeps at least one target selected", () => {

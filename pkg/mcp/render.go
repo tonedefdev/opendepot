@@ -22,6 +22,12 @@ const (
 	CodexConfigPath   = ".codex/config.toml"
 )
 
+// Home-relative MCP config paths for the install targets that support scope = "user".
+const (
+	CopilotUserConfigPath = ".copilot/mcp-config.json"
+	ClaudeUserConfigPath  = ".claude.json"
+)
+
 // Top-level keys that hold the server table in each format.
 const (
 	copilotServersKey = "servers"

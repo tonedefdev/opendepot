@@ -123,7 +123,7 @@ export function AgentMetadataChips({ metadata }: AgentMetadataChipsProps) {
 }
 
 // Values accepted by the CLI's opendepot.hcl targets list.
-export type SnippetTarget = "copilot" | "claude" | "codex" | "agentsmd";
+export type SnippetTarget = "copilot" | "claude" | "codex" | "grok" | "antigravity" | "agents-md";
 
 const DEFAULT_SNIPPET_TARGETS: readonly SnippetTarget[] = ["claude"];
 
@@ -131,7 +131,7 @@ function GenericTargetIcon({ size }: { size?: number }) {
   return <TuneIcon sx={{ fontSize: size }} />;
 }
 
-// Display order for the target buttons. OpenAI uses the codex target and Generic uses the agentsmd target.
+// Display order for the target buttons. OpenAI uses the codex target and Generic uses the agents-md target.
 const SNIPPET_TARGET_OPTIONS: ReadonlyArray<{
   target: SnippetTarget;
   label: string;
@@ -140,7 +140,9 @@ const SNIPPET_TARGET_OPTIONS: ReadonlyArray<{
   { target: "claude", label: "Claude", Icon: SiClaude },
   { target: "copilot", label: "Copilot", Icon: SiGithubcopilot },
   { target: "codex", label: "OpenAI", Icon: SiOpenai },
-  { target: "agentsmd", label: "Generic", Icon: GenericTargetIcon },
+  { target: "grok", label: "Grok", Icon: GenericTargetIcon },
+  { target: "antigravity", label: "Antigravity", Icon: GenericTargetIcon },
+  { target: "agents-md", label: "Generic", Icon: GenericTargetIcon },
 ];
 
 interface AgentConfigSnippetProps {
@@ -163,7 +165,7 @@ function escapeHclString(value: string): string {
     .replace(/\r/g, "\\r");
 }
 
-// Matches the opendepot.hcl block shape: skills use agent_skill, agents use agent.
+// Matches the opendepot.hcl block shape: skills use agent_skill, agents use agent. Snippets always emit scope = "project".
 export function buildAgentConfigSnippet({ kind, namespace, name, registryHost, latestVersion, targets }: AgentConfigSnippetProps): string {
   const blockType = kind === "skill" ? "agent_skill" : "agent";
   const version = latestVersion ? escapeHclString(latestVersion.replace(/^v/, "")) : "";
@@ -181,6 +183,7 @@ export function buildAgentConfigSnippet({ kind, namespace, name, registryHost, l
 
 ${blockType} "${escapedName}" {
   source = "${escapedRegistryHost}/${escapedNamespace}/${escapedName}"${versionLine}
+  scope = "project"
 }
 `;
 }

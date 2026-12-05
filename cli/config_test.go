@@ -290,6 +290,97 @@ func hclBlock(header string, attrs ...string) string {
 	return header + " {\n  " + strings.Join(attrs, "\n  ") + "\n}"
 }
 
+func TestLoadConfigMCPUserScopeTargetsHome(t *testing.T) {
+	isolateHome(t)
+	home := os.Getenv("HOME")
+	proj := mustLoadProject(t, `opendepot {
+  registry = "registry.example.com"
+}
+
+mcp_server "acme/tool" {
+  version = ">= 1.0.0"
+  scope = "user"
+  destinations = ["copilot", "claude"]
+}
+`)
+
+	targets, err := proj.installTargets(proj.mcpServers[0])
+	if err != nil {
+		t.Fatalf("installTargets: %v", err)
+	}
+
+	want := []string{filepath.Join(home, ".copilot", "mcp-config.json"), filepath.Join(home, ".claude.json")}
+	if len(targets) != len(want) {
+		t.Fatalf("installTargets = %+v, want %d targets", targets, len(want))
+	}
+
+	for i, target := range targets {
+		if target.path != want[i] {
+			t.Fatalf("target %d path = %q, want %q", i, target.path, want[i])
+		}
+	}
+}
+
+func TestLoadConfigHookBlocks(t *testing.T) {
+	tests := map[string]struct {
+		block string
+		want  string
+	}{
+		"copilot":          {block: hclBlock(`hook "copilot"`, `assembly = ".opendepot/assembly.json"`)},
+		"antigravity":      {block: hclBlock(`hook "antigravity"`, `assembly = ".opendepot/assembly.json"`)},
+		"missing assembly": {block: hclBlock(`hook "copilot"`), want: `assembly`},
+		"scope":            {block: hclBlock(`hook "copilot"`, `assembly = ".opendepot/assembly.json"`, `scope = "project"`), want: `Unsupported argument`},
+		"agents-md":        {block: hclBlock(`hook "agents-md"`, `assembly = ".opendepot/assembly.json"`), want: `agents-md has no hook`},
+		"unknown harness":  {block: hclBlock(`hook "gemini"`, `assembly = ".opendepot/assembly.json"`), want: `unknown hook harness "gemini"`},
+		"absolute path":    {block: hclBlock(`hook "copilot"`, `assembly = "/tmp/assembly.json"`), want: `must be a relative path inside the project`},
+		"escaping path":    {block: hclBlock(`hook "copilot"`, `assembly = "../assembly.json"`), want: `must be a relative path inside the project`},
+		"duplicate label":  {block: hclBlock(`hook "copilot"`, `assembly = ".opendepot/assembly.json"`) + "\n" + hclBlock(`hook "copilot"`, `assembly = ".opendepot/other.json"`), want: `duplicate hook "copilot"`},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), configFileName)
+			if err := os.WriteFile(path, []byte(tc.block+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			_, err := loadConfig(path)
+			if tc.want == "" {
+				if err != nil {
+					t.Fatalf("loadConfig: %v", err)
+				}
+
+				return
+			}
+
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("loadConfig error = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestLoadConfigHookRejectsSymlinkedAssembly(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "real"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Symlink(filepath.Join(dir, "real"), filepath.Join(dir, "linked")); err != nil {
+		t.Fatal(err)
+	}
+
+	path := filepath.Join(dir, configFileName)
+	body := hclBlock(`hook "copilot"`, `assembly = "linked/assembly.json"`) + "\n"
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := loadConfig(path); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("loadConfig error = %v, want a symlink refusal", err)
+	}
+}
+
 func TestLoadConfigMCPServerInvalid(t *testing.T) {
 	const prefix = "opendepot {\n  registry = \"registry.example.com\"\n}\n\n"
 	cases := map[string]string{
@@ -329,7 +420,8 @@ func TestLoadConfigScope(t *testing.T) {
 		"skill project": {block: hclBlock(`agent_skill "tools"`, `source = "registry.example.com/platform/tools"`, `version = ">= 1.0.0"`, `scope = "project"`)},
 		"skill user":    {block: hclBlock(`agent_skill "tools"`, `source = "registry.example.com/platform/tools"`, `version = ">= 1.0.0"`, `scope = "user"`)},
 		"agent user":    {block: hclBlock(`agent "reviewer"`, `source = "registry.example.com/platform/reviewer"`, `version = ">= 1.0.0"`, `scope = "user"`)},
-		"mcp user":      {block: hclBlock(`mcp_server "acme/tool"`, `version = ">= 1.0.0"`, `scope = "user"`, `destinations = ["copilot"]`), want: `scope must be "project"`},
+		"mcp user":      {block: hclBlock(`mcp_server "acme/tool"`, `version = ">= 1.0.0"`, `scope = "user"`, `destinations = ["codex"]`), want: `has no user-level layout`},
+		"mcp user path": {block: hclBlock(`mcp_server "acme/tool"`, `version = ">= 1.0.0"`, `scope = "user"`, `destinations = ["tools/custom.json"]`), want: `has no user-level layout`},
 		"path user":     {block: hclBlock(`agent "reviewer"`, `source = "registry.example.com/platform/reviewer"`, `version = ">= 1.0.0"`, `scope = "user"`, `path = "tools/reviewer.md"`), want: `requires scope = "project"`},
 		"skill missing": {block: hclBlock(`agent_skill "tools"`, `source = "registry.example.com/platform/tools"`, `version = ">= 1.0.0"`), want: `scope is required`},
 		"agent missing": {block: hclBlock(`agent "reviewer"`, `source = "registry.example.com/platform/reviewer"`, `version = ">= 1.0.0"`), want: `scope is required`},
