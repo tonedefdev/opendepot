@@ -209,7 +209,7 @@ A `hook` block takes no `scope`. Hooks are project-only, and each harness has on
 | `claude` | `.claude/settings.json` | `PreToolUse` | `Agent\|Task` | `claude-hook` |
 | `codex` | `.codex/hooks.json` | `PreToolUse` | `Agent` | `claude-hook` |
 | `grok` | `.grok/hooks/opendepot.json` | `PreToolUse` | `spawn_subagent` | `grok-hook` |
-| `antigravity` | `.agents/hooks.json` | `PreToolUse` | `invoke_subagent` | `grok-hook` |
+| `antigravity` | `.agents/hooks.json` | `PreToolUse` | `invoke_subagent\|read_file` | `grok-hook` |
 
 Some harnesses ask you to approve a new project hook before it runs. `apply` prints the step when one applies:
 
@@ -384,7 +384,7 @@ opendepot assembly route \
 | `2` | Deny. The platform blocks the hand-off. |
 | `1` | Error. The check could not run. |
 
-The hook matchers are `^(task|runSubagent|Agent|Task)$` for Copilot, `Agent|Task` for Claude, `Agent` for Codex, `spawn_subagent` for Grok, and `invoke_subagent` for Antigravity. `apply` writes these hooks from the `hook` blocks. See [Hooks](#hooks), and [Assembly line agents](../guides/assembly-line-agents.md) for the assembly side of hook setup.
+The hook matchers are `^(task|runSubagent|Agent|Task)$` for Copilot, `Agent|Task` for Claude, `Agent` for Codex, `spawn_subagent` for Grok, and `invoke_subagent|read_file` for Antigravity, which matches the subagent tool and the file read that loads a skill's SKILL.md. `apply` writes these hooks from the `hook` blocks. See [Hooks](#hooks), and [Assembly line agents](../guides/assembly-line-agents.md) for the assembly side of hook setup.
 
 ## Blocked versions
 
