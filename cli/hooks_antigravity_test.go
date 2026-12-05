@@ -25,7 +25,7 @@ func TestApplyWritesAntigravityHookAtProjectPath(t *testing.T) {
 	}
 
 	hook := readFile(t, filepath.Join(dir, antigravityHookPath))
-	for _, want := range []string{`"PreToolUse"`, `"matcher": "invoke_subagent|read_file"`, "--format grok-hook", "--digest " + testHookDigest} {
+	for _, want := range []string{`"PreToolUse"`, `"matcher": "invoke_subagent|read_file"`, "--format antigravity-hook", "--digest " + testHookDigest} {
 		if !strings.Contains(hook, want) {
 			t.Fatalf("antigravity hook is missing %q:\n%s", want, hook)
 		}
@@ -38,7 +38,7 @@ func TestApplyWritesAntigravityHookAtProjectPath(t *testing.T) {
 
 func TestAntigravityHookMergeIsIdempotentAndKeepsForeignEntries(t *testing.T) {
 	existing := `{"hooks":{"PreToolUse":[{"matcher":"run_command","hooks":[{"type":"command","command":"lint.sh"}]}]}}`
-	commands := []string{"opendepot assembly route --assembly assembly.json --digest " + testHookDigest + " --from a --to b --link l1 --format grok-hook"}
+	commands := []string{"opendepot assembly route --assembly assembly.json --digest " + testHookDigest + " --from a --to b --link l1 --format antigravity-hook"}
 
 	first, err := antigravityHookWriter.merge([]byte(existing), commands)
 	if err != nil {

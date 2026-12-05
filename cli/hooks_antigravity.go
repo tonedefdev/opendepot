@@ -8,7 +8,7 @@ const antigravityHookMatcher = "invoke_subagent|read_file"
 
 var antigravityHookWriter = hookWriter{
 	path:   antigravityHookPath,
-	format: routeFormatGrok,
+	format: routeFormatAntigravity,
 	merge: func(existing []byte, commands []string) ([]byte, error) {
 		return mergeMatcherHooks(antigravityHookPath, antigravityHookMatcher, existing, commands)
 	},
