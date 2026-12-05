@@ -246,6 +246,34 @@ func TestRouteGrokHookDenyJSON(t *testing.T) {
 	}
 }
 
+func TestRouteGrokDelegationDenyJSON(t *testing.T) {
+	stdins := []string{
+		`{"tool_name":"spawn_subagent","tool_input":{"description":"d","prompt":"p","subagent_type":"rogue","background":false}}`,
+		`{"toolCall":{"name":"invoke_subagent","args":{"Prompt":"p","Role":"r","TypeName":"rogue"}}}`,
+	}
+
+	for _, stdin := range stdins {
+		a := routeApp(t)
+		a.in = bufio.NewReader(strings.NewReader(stdin))
+		opts := routeOpts(t, writeAssembly(t, routeDoc()), "", "")
+		opts.format = routeFormatGrok
+		opts.root = routePlanner
+		code, err := a.runAssemblyRoute(context.Background(), opts)
+		if err != nil || code != routeExitDeny {
+			t.Fatalf("stdin %s: code = %d, err = %v", stdin, code, err)
+		}
+
+		var got map[string]string
+		if err := json.Unmarshal(a.out.(*bytes.Buffer).Bytes(), &got); err != nil {
+			t.Fatalf("stdin %s: stdout is not JSON: %v", stdin, err)
+		}
+
+		if got["decision"] != "deny" || !strings.Contains(got["reason"], "rogue") {
+			t.Fatalf("stdin %s: unexpected grok hook output %v", stdin, got)
+		}
+	}
+}
+
 func TestRouteRetryCountersPersistAcrossCalls(t *testing.T) {
 	a := routeApp(t)
 	assembly := writeAssembly(t, routeDoc())
@@ -563,10 +591,48 @@ func TestRouteHookPayloadDecisions(t *testing.T) {
 			wantCode: routeExitAllow,
 		},
 		{
-			name:       "grok spawn_subagent has no target field and is denied",
+			name:       "grok spawn_subagent undeclared delegation is denied and names caller and target",
 			format:     routeFormatGrok,
 			root:       routePlanner,
-			stdin:      `{"tool_name":"spawn_subagent","tool_input":{"description":"d","prompt":"p","background":false}}`,
+			stdin:      `{"tool_name":"spawn_subagent","tool_input":{"description":"d","prompt":"p","subagent_type":"rogue","background":false}}`,
+			wantCode:   routeExitDeny,
+			wantReason: []string{"rogue", "planner"},
+		},
+		{
+			name:     "grok spawn_subagent declared delegation from root is allowed",
+			format:   routeFormatGrok,
+			root:     routePlanner,
+			stdin:    `{"tool_name":"spawn_subagent","tool_input":{"description":"d","prompt":"p","subagent_type":"worker","background":false}}`,
+			wantCode: routeExitAllow,
+		},
+		{
+			name:     "antigravity invoke_subagent declared delegation from root is allowed",
+			format:   routeFormatGrok,
+			root:     routePlanner,
+			stdin:    `{"toolCall":{"name":"invoke_subagent","args":{"Prompt":"p","Role":"r","TypeName":"worker"}}}`,
+			wantCode: routeExitAllow,
+		},
+		{
+			name:       "antigravity invoke_subagent undeclared delegation is denied and names target",
+			format:     routeFormatGrok,
+			root:       routePlanner,
+			stdin:      `{"toolCall":{"name":"invoke_subagent","args":{"Prompt":"p","Role":"r","TypeName":"rogue"}}}`,
+			wantCode:   routeExitDeny,
+			wantReason: []string{"rogue"},
+		},
+		{
+			name:       "antigravity invoke_subagent TypeName self is denied when no agent is named self",
+			format:     routeFormatGrok,
+			root:       routePlanner,
+			stdin:      `{"toolCall":{"name":"invoke_subagent","args":{"Prompt":"p","Role":"r","TypeName":"self"}}}`,
+			wantCode:   routeExitDeny,
+			wantReason: []string{"self"},
+		},
+		{
+			name:       "antigravity invoke_subagent without TypeName is denied",
+			format:     routeFormatGrok,
+			root:       routePlanner,
+			stdin:      `{"toolCall":{"name":"invoke_subagent","args":{"Prompt":"p","Role":"r"}}}`,
 			wantCode:   routeExitDeny,
 			wantReason: []string{"fails closed"},
 		},

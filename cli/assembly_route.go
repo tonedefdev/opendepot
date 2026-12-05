@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -54,34 +53,36 @@ type routeOptions struct {
 }
 
 // routeHarness names where one hook harness puts the tool name, the tool arguments, and the caller identity in its
-// payload, and which tool names delegate to a subagent or load a skill. An empty caller field means the harness
-// payload carries no agent identity, so the caller is always the root.
+// payload, and which tool names delegate to a subagent or load a skill. delegation maps each delegation tool name to
+// the argument field that names its target. nestedCall reads the tool name and arguments from the toolCall object
+// when the payload has one. An empty caller field means the harness payload carries no agent identity, so the caller
+// is always the root.
 type routeHarness struct {
 	tool       string
 	args       string
 	caller     string
-	delegation []string
-	agentArg   string
+	nestedCall bool
+	delegation map[string]string
 	skill      string
 	skillArg   string
 }
 
-// routeHarnesses maps each hook format to its payload fields. Grok's subagent payload names no target field, so a
-// grok delegation has no target and is denied.
+// routeHarnesses maps each hook format to its payload fields. The grok-hook format also reads Antigravity payloads,
+// which nest the tool name and arguments under toolCall.
 var routeHarnesses = map[string]routeHarness{
 	routeFormatCopilot: {
 		tool: "toolName", args: "toolArgs", caller: "agentType",
-		delegation: []string{"task"}, agentArg: "agent_type",
-		skill: "skill", skillArg: "skill",
+		delegation: map[string]string{"task": "agent_type"},
+		skill:      "skill", skillArg: "skill",
 	},
 	routeFormatClaude: {
 		tool: "tool_name", args: "tool_input",
-		delegation: []string{"Task", "Agent"}, agentArg: "subagent_type",
-		skill: "Skill", skillArg: "skill",
+		delegation: map[string]string{"Task": "subagent_type", "Agent": "subagent_type"},
+		skill:      "Skill", skillArg: "skill",
 	},
 	routeFormatGrok: {
-		tool: "tool_name", args: "tool_input",
-		delegation: []string{"spawn_subagent"},
+		tool: "tool_name", args: "tool_input", nestedCall: true,
+		delegation: map[string]string{"spawn_subagent": "subagent_type", "invoke_subagent": "TypeName"},
 	},
 }
 
@@ -308,7 +309,7 @@ func readRouteCall(in *bufio.Reader, format, root string) (routeCall, string) {
 	}
 
 	h := routeHarnesses[format]
-	name, _ := payload[h.tool].(string)
+	name, args := routeToolCall(payload, h)
 	if name == "" {
 		return routeCall{}, "hook payload names no tool"
 	}
@@ -323,10 +324,10 @@ func readRouteCall(in *bufio.Reader, format, root string) (routeCall, string) {
 		caller = id
 	}
 
-	args, _ := payload[h.args].(map[string]any)
+	targetArg, delegates := h.delegation[name]
 	switch {
-	case slices.Contains(h.delegation, name):
-		target, _ := args[h.agentArg].(string)
+	case delegates:
+		target, _ := args[targetArg].(string)
 		if target == "" {
 			return routeCall{}, fmt.Sprintf("hook payload for %q names no delegation target; the route fails closed", name)
 		}
@@ -344,6 +345,20 @@ func readRouteCall(in *bufio.Reader, format, root string) (routeCall, string) {
 	default:
 		return routeCall{pass: true}, ""
 	}
+}
+
+// routeToolCall returns the tool name and arguments that a hook payload carries. A harness that nests them under
+// toolCall is read from there, and every other payload carries them at the top level.
+func routeToolCall(payload map[string]any, h routeHarness) (string, map[string]any) {
+	if call, ok := payload["toolCall"].(map[string]any); ok && h.nestedCall {
+		name, _ := call["name"].(string)
+		args, _ := call["args"].(map[string]any)
+		return name, args
+	}
+
+	name, _ := payload[h.tool].(string)
+	args, _ := payload[h.args].(map[string]any)
+	return name, args
 }
 
 // looksLikeDelegation reports whether a tool name reads like a subagent or skill call. Such a name that the route does
