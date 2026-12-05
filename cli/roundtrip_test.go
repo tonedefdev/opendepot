@@ -318,8 +318,8 @@ func TestRoundTripAgentAssemblyExport(t *testing.T) {
 						return
 					}
 
-					if code != routeExitDeny || !strings.Contains(out, tc.denyMarker) {
-						t.Fatalf("exit %d, output %q; want exit %d with %q", code, out, routeExitDeny, tc.denyMarker)
+					if code != routeExitAllow || !strings.Contains(stdout.String(), tc.denyMarker) {
+						t.Fatalf("exit %d, stdout %q; want exit %d with %q on stdout", code, stdout.String(), routeExitAllow, tc.denyMarker)
 					}
 				})
 			}
