@@ -32,6 +32,7 @@ opendepot {
 agent_skill "tools" {
   source  = "registry.example.com/platform/tools"
   version = ">= 1.0.0"
+  scope   = "project"
 }
 `)
 
@@ -49,6 +50,7 @@ func TestLoadConfigRegistryOmitted(t *testing.T) {
 agent_skill "tools" {
   source  = "registry.example.com/platform/tools"
   version = ">= 1.0.0"
+  scope   = "project"
 }
 `)
 
@@ -137,11 +139,13 @@ func TestResolveListRegistryInfersSingleHost(t *testing.T) {
 agent_skill "one" {
   source  = "registry.example.com/platform/one"
   version = ">= 1.0.0"
+  scope   = "project"
 }
 
 agent "two" {
   source  = "registry.example.com/platform/two"
   version = ">= 1.0.0"
+  scope   = "project"
 }
 `)
 
@@ -156,11 +160,13 @@ func TestResolveListRegistryAmbiguousHostsNotInferred(t *testing.T) {
 agent_skill "one" {
   source  = "b.example.com/platform/one"
   version = ">= 1.0.0"
+  scope   = "project"
 }
 
 agent "two" {
   source  = "a.example.com/platform/two"
   version = ">= 1.0.0"
+  scope   = "project"
 }
 `)
 
@@ -187,11 +193,13 @@ opendepot {
 agent_skill "one" {
   source  = "a.example.com/platform/one"
   version = ">= 1.0.0"
+  scope   = "project"
 }
 
 agent "two" {
   source  = "b.example.com/platform/two"
   version = ">= 1.0.0"
+  scope   = "project"
 }
 `)
 
@@ -244,7 +252,8 @@ func TestLoadConfigMCPServerBlock(t *testing.T) {
 
 mcp_server "acme/tool" {
   version = ">= 1.0.0"
-  targets = ["copilot", "claude", "codex", "tools/custom.json"]
+  scope = "project"
+  destinations = ["copilot", "claude", "codex", "tools/custom.json"]
 }
 `)
 
@@ -277,20 +286,25 @@ mcp_server "acme/tool" {
 	}
 }
 
+func hclBlock(header string, attrs ...string) string {
+	return header + " {\n  " + strings.Join(attrs, "\n  ") + "\n}"
+}
+
 func TestLoadConfigMCPServerInvalid(t *testing.T) {
 	const prefix = "opendepot {\n  registry = \"registry.example.com\"\n}\n\n"
 	cases := map[string]string{
-		"label without slash":    `mcp_server "tool" { version = ">= 1.0.0"  targets = ["copilot"] }`,
-		"bad version":            `mcp_server "acme/tool" { version = "nope"  targets = ["copilot"] }`,
-		"empty targets":          `mcp_server "acme/tool" { version = ">= 1.0.0"  targets = [] }`,
-		"unknown target":         `mcp_server "acme/tool" { version = ">= 1.0.0"  targets = ["gemini"] }`,
-		"traversal target":       `mcp_server "acme/tool" { version = ">= 1.0.0"  targets = ["../x.json"] }`,
-		"custom not json/toml":   `mcp_server "acme/tool" { version = ">= 1.0.0"  targets = ["tools/x.yaml"] }`,
-		"custom is named file":   `mcp_server "acme/tool" { version = ">= 1.0.0"  targets = [".vscode/mcp.json"] }`,
-		"custom is lock file":    `mcp_server "acme/tool" { version = ">= 1.0.0"  targets = ["opendepot.lock.hcl"] }`,
-		"duplicate target":       `mcp_server "acme/tool" { version = ">= 1.0.0"  targets = ["copilot", "copilot"] }`,
-		"two custom paths":       `mcp_server "acme/tool" { version = ">= 1.0.0"  targets = ["a.json", "b.json"] }`,
-		"duplicate managed name": `mcp_server "acme/tool" { version = ">= 1.0.0"  targets = ["copilot"] }` + "\n" + `mcp_server "acme/tool" { version = ">= 1.0.0"  targets = ["claude"] }`,
+		"label without slash":    hclBlock(`mcp_server "tool"`, `version = ">= 1.0.0"`, `scope = "project"`, `destinations = ["copilot"]`),
+		"bad version":            hclBlock(`mcp_server "acme/tool"`, `version = "nope"`, `scope = "project"`, `destinations = ["copilot"]`),
+		"empty destinations":     hclBlock(`mcp_server "acme/tool"`, `version = ">= 1.0.0"`, `scope = "project"`, `destinations = []`),
+		"unknown destination":    hclBlock(`mcp_server "acme/tool"`, `version = ">= 1.0.0"`, `scope = "project"`, `destinations = ["gemini"]`),
+		"traversal destination":  hclBlock(`mcp_server "acme/tool"`, `version = ">= 1.0.0"`, `scope = "project"`, `destinations = ["../x.json"]`),
+		"custom not json/toml":   hclBlock(`mcp_server "acme/tool"`, `version = ">= 1.0.0"`, `scope = "project"`, `destinations = ["tools/x.yaml"]`),
+		"custom is named file":   hclBlock(`mcp_server "acme/tool"`, `version = ">= 1.0.0"`, `scope = "project"`, `destinations = [".vscode/mcp.json"]`),
+		"custom is lock file":    hclBlock(`mcp_server "acme/tool"`, `version = ">= 1.0.0"`, `scope = "project"`, `destinations = ["opendepot.lock.hcl"]`),
+		"duplicate destination":  hclBlock(`mcp_server "acme/tool"`, `version = ">= 1.0.0"`, `scope = "project"`, `destinations = ["copilot", "copilot"]`),
+		"two custom paths":       hclBlock(`mcp_server "acme/tool"`, `version = ">= 1.0.0"`, `scope = "project"`, `destinations = ["a.json", "b.json"]`),
+		"duplicate managed name": hclBlock(`mcp_server "acme/tool"`, `version = ">= 1.0.0"`, `scope = "project"`, `destinations = ["copilot"]`) + "\n" + hclBlock(`mcp_server "acme/tool"`, `version = ">= 1.0.0"`, `scope = "project"`, `destinations = ["claude"]`),
+		"targets is not a field": hclBlock(`mcp_server "acme/tool"`, `version = ">= 1.0.0"`, `scope = "project"`, `targets = ["copilot"]`),
 	}
 
 	for name, block := range cases {
@@ -307,13 +321,56 @@ func TestLoadConfigMCPServerInvalid(t *testing.T) {
 	}
 }
 
+func TestLoadConfigScope(t *testing.T) {
+	tests := map[string]struct {
+		block string
+		want  string
+	}{
+		"skill project": {block: hclBlock(`agent_skill "tools"`, `source = "registry.example.com/platform/tools"`, `version = ">= 1.0.0"`, `scope = "project"`)},
+		"skill user":    {block: hclBlock(`agent_skill "tools"`, `source = "registry.example.com/platform/tools"`, `version = ">= 1.0.0"`, `scope = "user"`)},
+		"agent user":    {block: hclBlock(`agent "reviewer"`, `source = "registry.example.com/platform/reviewer"`, `version = ">= 1.0.0"`, `scope = "user"`)},
+		"mcp user":      {block: hclBlock(`mcp_server "acme/tool"`, `version = ">= 1.0.0"`, `scope = "user"`, `destinations = ["copilot"]`)},
+		"skill missing": {block: hclBlock(`agent_skill "tools"`, `source = "registry.example.com/platform/tools"`, `version = ">= 1.0.0"`), want: `scope is required`},
+		"agent missing": {block: hclBlock(`agent "reviewer"`, `source = "registry.example.com/platform/reviewer"`, `version = ">= 1.0.0"`), want: `scope is required`},
+		"mcp missing":   {block: hclBlock(`mcp_server "acme/tool"`, `version = ">= 1.0.0"`, `destinations = ["copilot"]`), want: `scope is required`},
+		"skill empty":   {block: hclBlock(`agent_skill "tools"`, `source = "registry.example.com/platform/tools"`, `version = ">= 1.0.0"`, `scope = ""`), want: `scope is required`},
+		"skill invalid": {block: hclBlock(`agent_skill "tools"`, `source = "registry.example.com/platform/tools"`, `version = ">= 1.0.0"`, `scope = "global"`), want: `invalid scope "global"`},
+		"mcp invalid":   {block: hclBlock(`mcp_server "acme/tool"`, `version = ">= 1.0.0"`, `scope = "Project"`, `destinations = ["copilot"]`), want: `invalid scope "Project"`},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			prefix := "opendepot {\n  registry = \"registry.example.com\"\n}\n\n"
+			path := filepath.Join(t.TempDir(), configFileName)
+			if err := os.WriteFile(path, []byte(prefix+tc.block+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			_, err := loadConfig(path)
+			if tc.want == "" {
+				if err != nil {
+					t.Fatalf("loadConfig: %v", err)
+				}
+
+				return
+			}
+
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("loadConfig error = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
 func TestLoadConfigMCPServerNeedsRegistry(t *testing.T) {
 	path := filepath.Join(t.TempDir(), configFileName)
 	body := `mcp_server "acme/tool" {
   version = ">= 1.0.0"
-  targets = ["copilot"]
+  scope = "project"
+  destinations = ["copilot"]
 }
 `
+
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}

@@ -37,7 +37,8 @@ func writeMCPProject(t *testing.T, dir, host, blocks string) {
 
 const archivedToolBlock = `mcp_server "acme/tool" {
   version = ">= 1.0.0"
-  targets = ["copilot", "claude", "codex", "config/custom.json"]
+  scope = "project"
+  destinations = ["copilot", "claude", "codex", "config/custom.json"]
 }
 `
 
@@ -188,7 +189,8 @@ func TestMCPImageApplyNeverPullsAndPinsDigest(t *testing.T) {
 	dir := t.TempDir()
 	writeMCPProject(t, dir, reg.host, `mcp_server "acme/tool" {
   version = ">= 1.0.0"
-  targets = ["copilot"]
+  scope = "project"
+  destinations = ["copilot"]
 }
 `)
 
@@ -229,7 +231,8 @@ func TestMCPImageVerifyFailsOnTamperedDigest(t *testing.T) {
 	dir := t.TempDir()
 	writeMCPProject(t, dir, reg.host, `mcp_server "acme/tool" {
   version = ">= 1.0.0"
-  targets = ["copilot"]
+  scope = "project"
+  destinations = ["copilot"]
 }
 `)
 	if err := testApp(reg, dir).applyProject(context.Background(), applyOptions{}); err != nil {

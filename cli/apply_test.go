@@ -62,11 +62,13 @@ func writeProject(t *testing.T, dir, host, signingKey string) {
 agent_skill "lint" {
   source  = "%[1]s/acme/lint"
   version = ">= 1.0.0"%[2]s
+  scope   = "project"
 }
 
 agent "reviewer" {
   source  = "%[1]s/acme/reviewer"
   version = ">= 1.0.0"%[2]s
+  scope   = "project"
 }
 `, host, pin)
 	if err := os.WriteFile(filepath.Join(dir, configFileName), []byte(body), 0o644); err != nil {
@@ -106,6 +108,7 @@ func writeSkillProject(t *testing.T, dir, host, version string) {
 agent_skill "lint" {
   source  = "%[1]s/acme/lint"
   version = "%[2]s"
+  scope   = "project"
 }
 `, host, version)
 	if err := os.WriteFile(filepath.Join(dir, configFileName), []byte(body), 0o644); err != nil {
