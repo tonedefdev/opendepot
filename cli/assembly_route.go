@@ -29,6 +29,7 @@ const (
 	routeFormatText     = "text"
 	routeFormatCopilot  = "copilot-hook"
 	routeFormatClaude   = "claude-hook"
+	routeFormatGrok     = "grok-hook"
 	routeJevStopCode    = "jev_stop"
 )
 
@@ -95,7 +96,7 @@ func assemblyRouteCommand(a *app) *cobra.Command {
 	cmd.Flags().BoolVar(&opts.jev, "jev", false, "ask the registry for a live stop-retrying decision; unreachable registries fall back to the saved decision")
 	cmd.Flags().StringVar(&opts.registry, "registry", "", "registry host for --jev; defaults to the project registry")
 	cmd.Flags().StringVar(&opts.summaryFile, "summary-file", "", "file with a hand-off summary sent with --jev (first 4 KiB only)")
-	cmd.Flags().StringVar(&opts.format, "format", routeFormatText, "deny output: text (stderr), copilot-hook, or claude-hook (JSON on stdout)")
+	cmd.Flags().StringVar(&opts.format, "format", routeFormatText, "deny output: text (stderr), copilot-hook, claude-hook, or grok-hook (JSON on stdout)")
 	cmd.Flags().StringVar(&opts.digest, "digest", "", "assembly digest recorded at apply; a different digest denies with reason digest_mismatch; empty skips the check for text and denies for hook formats")
 
 	for _, f := range []string{"assembly", "from", "to"} {
@@ -109,7 +110,7 @@ func assemblyRouteCommand(a *app) *cobra.Command {
 // and the caller should exit 1.
 func (a *app) runAssemblyRoute(ctx context.Context, opts routeOptions) (int, error) {
 	switch opts.format {
-	case routeFormatText, routeFormatCopilot, routeFormatClaude:
+	case routeFormatText, routeFormatCopilot, routeFormatClaude, routeFormatGrok:
 	default:
 		return routeExitError, fmt.Errorf("assembly route: unknown --format %q", opts.format)
 	}
@@ -183,6 +184,11 @@ func (a *app) routeDeny(format, reason, code string) (int, error) {
 				"permissionDecisionReason": reason,
 			},
 		}); err != nil {
+			return routeExitError, err
+		}
+	case routeFormatGrok:
+		enc := json.NewEncoder(a.out)
+		if err := enc.Encode(map[string]string{"decision": "deny", "reason": reason}); err != nil {
 			return routeExitError, err
 		}
 	default:

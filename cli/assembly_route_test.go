@@ -226,6 +226,25 @@ func TestRouteClaudeHookDenyJSON(t *testing.T) {
 	}
 }
 
+func TestRouteGrokHookDenyJSON(t *testing.T) {
+	a := routeApp(t)
+	opts := routeOpts(t, writeAssembly(t, routeDoc()), routeWorker, routeNotes)
+	opts.format = routeFormatGrok
+	code, err := a.runAssemblyRoute(context.Background(), opts)
+	if err != nil || code != routeExitDeny {
+		t.Fatalf("code = %d, err = %v", code, err)
+	}
+
+	var got map[string]string
+	if err := json.Unmarshal(a.out.(*bytes.Buffer).Bytes(), &got); err != nil {
+		t.Fatalf("stdout is not JSON: %v", err)
+	}
+
+	if got["decision"] != "deny" || got["reason"] == "" {
+		t.Fatalf("unexpected grok hook output %v", got)
+	}
+}
+
 func TestRouteRetryCountersPersistAcrossCalls(t *testing.T) {
 	a := routeApp(t)
 	assembly := writeAssembly(t, routeDoc())

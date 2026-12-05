@@ -1075,7 +1075,7 @@ func TestApplyKeepsUnparseableHookFile(t *testing.T) {
 }
 
 func TestApplyRejectsHookWithoutWriter(t *testing.T) {
-	for _, harness := range []string{"grok", "antigravity"} {
+	for _, harness := range []string{"antigravity"} {
 		t.Run(harness, func(t *testing.T) {
 			isolateHome(t)
 			reg := newFakeRegistry(t)
