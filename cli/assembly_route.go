@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -10,6 +11,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -21,16 +24,19 @@ const (
 	routeExitDeny  = 2
 	routeExitError = 1
 
-	defaultRouteState   = ".opendepot/assembly-state.json"
-	maxRouteSummary     = 4 << 10
-	routeJevTimeout     = 3 * time.Second
-	maxRouteStateBytes  = 1 << 20
-	maxRouteHandoffBody = 1 << 20
-	routeFormatText     = "text"
-	routeFormatCopilot  = "copilot-hook"
-	routeFormatClaude   = "claude-hook"
-	routeFormatGrok     = "grok-hook"
-	routeJevStopCode    = "jev_stop"
+	defaultRouteState    = ".opendepot/assembly-state.json"
+	maxRouteSummary      = 4 << 10
+	routeJevTimeout      = 3 * time.Second
+	maxRouteStateBytes   = 1 << 20
+	maxRouteHandoffBody  = 1 << 20
+	maxRoutePayloadBytes = 1 << 20
+	routeFormatText      = "text"
+	routeFormatCopilot   = "copilot-hook"
+	routeFormatClaude    = "claude-hook"
+	routeFormatGrok      = "grok-hook"
+	routeJevStopCode     = "jev_stop"
+	routeCodePayload     = "hook_payload"
+	routeCodeError       = "route_error"
 )
 
 type routeOptions struct {
@@ -38,12 +44,53 @@ type routeOptions struct {
 	from        string
 	to          string
 	link        string
+	root        string
 	state       string
 	jev         bool
 	registry    string
 	summaryFile string
 	format      string
 	digest      string
+}
+
+// routeHarness names where one hook harness puts the tool name, the tool arguments, and the caller identity in its
+// payload, and which tool names delegate to a subagent or load a skill. An empty caller field means the harness
+// payload carries no agent identity, so the caller is always the root.
+type routeHarness struct {
+	tool       string
+	args       string
+	caller     string
+	delegation []string
+	agentArg   string
+	skill      string
+	skillArg   string
+}
+
+// routeHarnesses maps each hook format to its payload fields. Grok's subagent payload names no target field, so a
+// grok delegation has no target and is denied.
+var routeHarnesses = map[string]routeHarness{
+	routeFormatCopilot: {
+		tool: "toolName", args: "toolArgs", caller: "agentType",
+		delegation: []string{"task"}, agentArg: "agent_type",
+		skill: "skill", skillArg: "skill",
+	},
+	routeFormatClaude: {
+		tool: "tool_name", args: "tool_input",
+		delegation: []string{"Task", "Agent"}, agentArg: "subagent_type",
+		skill: "Skill", skillArg: "skill",
+	},
+	routeFormatGrok: {
+		tool: "tool_name", args: "tool_input",
+		delegation: []string{"spawn_subagent"},
+	},
+}
+
+// routeCall is the caller and target that a hook payload names. Pass is set for a tool that the route does not gate.
+type routeCall struct {
+	caller string
+	target string
+	skill  bool
+	pass   bool
 }
 
 type routeHandoffRequest struct {
@@ -66,8 +113,10 @@ type routeHandoffResponse struct {
 	Reason             string  `json:"reason,omitempty"`
 }
 
-// assemblyRouteCommand returns the `assembly route` hook. The hook exits with the code from runAssemblyRoute, so
-// deny decisions reach the calling platform as exit status 2 while usage and operational errors stay at 1.
+// assemblyRouteCommand returns the `assembly route` hook. The text format exits with the code from runAssemblyRoute,
+// so deny decisions reach the caller as exit status 2 while usage and operational errors stay at 1. A hook format
+// always exits zero: the harness reads the deny from the JSON on stdout, and an operational error becomes a deny so
+// that a hook that cannot decide never allows the call.
 func assemblyRouteCommand(a *app) *cobra.Command {
 	var opts routeOptions
 	cmd := &cobra.Command{
@@ -75,35 +124,49 @@ func assemblyRouteCommand(a *app) *cobra.Command {
 		Short: "Check a hand-off between assembly nodes; text exits 2 to deny, hook formats print JSON and exit 0; 1 is an error",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			hook := routeIsHook(opts.format)
 			code, err := a.runAssemblyRoute(cmd.Context(), opts)
 			if err != nil {
-				return err
+				if !hook {
+					return err
+				}
+
+				code, err = a.routeDeny(opts.format, err.Error(), routeCodeError)
+				if err != nil {
+					return err
+				}
 			}
 
-			if code != routeExitAllow {
-				a.exit(code)
+			if code == routeExitAllow || hook {
+				return nil
 			}
 
+			a.exit(code)
 			return nil
 		},
 	}
 
 	cmd.Flags().StringVar(&opts.assembly, "assembly", "", "path to the assembly.json file (required)")
-	cmd.Flags().StringVar(&opts.from, "from", "", "id of the node handing off work (required)")
-	cmd.Flags().StringVar(&opts.to, "to", "", "id of the node receiving work (required)")
-	cmd.Flags().StringVar(&opts.link, "link", "", "id of the link to route through; defaults to any link from --from to --to")
+	cmd.Flags().StringVar(&opts.from, "from", "", "id of the node handing off work (text format only; hook formats ignore it)")
+	cmd.Flags().StringVar(&opts.to, "to", "", "id of the node receiving work (text format only; hook formats ignore it)")
+	cmd.Flags().StringVar(&opts.link, "link", "", "id of the link to route through (text format only; hook formats ignore it); defaults to any link from --from to --to")
+	cmd.Flags().StringVar(&opts.root, "root", "", "entry agent id, the caller when a hook payload has no agent identity (hook formats only)")
 	cmd.Flags().StringVar(&opts.state, "state", defaultRouteState, "path to the retry counter state file")
 	cmd.Flags().BoolVar(&opts.jev, "jev", false, "ask the registry for a live stop-retrying decision; unreachable registries fall back to the saved decision")
 	cmd.Flags().StringVar(&opts.registry, "registry", "", "registry host for --jev; defaults to the project registry")
 	cmd.Flags().StringVar(&opts.summaryFile, "summary-file", "", "file with a hand-off summary sent with --jev (first 4 KiB only)")
-	cmd.Flags().StringVar(&opts.format, "format", routeFormatText, "deny output: text (stderr), copilot-hook, claude-hook, or grok-hook (JSON on stdout)")
+	cmd.Flags().StringVar(&opts.format, "format", routeFormatText, "deny output: text (stderr, exit 2), or copilot-hook, claude-hook, grok-hook (JSON on stdout, exit 0); hook formats read the tool payload from stdin")
 	cmd.Flags().StringVar(&opts.digest, "digest", "", "assembly digest recorded at apply; a different digest denies with reason digest_mismatch; empty skips the check for text and denies for hook formats")
 
-	for _, f := range []string{"assembly", "from", "to"} {
-		_ = cmd.MarkFlagRequired(f)
-	}
+	_ = cmd.MarkFlagRequired("assembly")
 
 	return cmd
+}
+
+// routeIsHook reports whether format is a harness hook format that reads the tool payload from stdin.
+func routeIsHook(format string) bool {
+	_, ok := routeHarnesses[format]
+	return ok
 }
 
 // runAssemblyRoute evaluates one hand-off and returns the exit code. A non-nil error means the check could not run
@@ -131,6 +194,30 @@ func (a *app) runAssemblyRoute(ctx context.Context, opts routeOptions) (int, err
 
 	if opts.digest != "" && opts.digest != m.Digest {
 		return a.routeDeny(opts.format, "assembly.json changed after apply; re-apply to refresh the hook", agentassembly.RouteCodeDigestMismatch)
+	}
+
+	if routeIsHook(opts.format) {
+		call, reason := readRouteCall(a.in, opts.format, opts.root)
+		if reason != "" {
+			return a.routeDeny(opts.format, reason, routeCodePayload)
+		}
+
+		if call.pass {
+			return routeExitAllow, nil
+		}
+
+		if call.skill {
+			code, reason := routeSkill(m, call.caller, call.target)
+			if reason != "" {
+				return a.routeDeny(opts.format, reason, code)
+			}
+
+			return routeExitAllow, nil
+		}
+
+		opts.from, opts.to, opts.link = call.caller, call.target, ""
+	} else if opts.from == "" || opts.to == "" {
+		return routeExitError, errors.New("assembly route: --from and --to are required for the text format")
 	}
 
 	state, err := loadRouteState(opts.state)
@@ -196,6 +283,106 @@ func (a *app) routeDeny(format, reason, code string) (int, error) {
 	}
 
 	return routeExitDeny, nil
+}
+
+// readRouteCall decides which caller and target a hook payload names. It returns a reason instead of a call when the
+// payload cannot be decided, and the route denies on that reason. The caller is the payload's agent identity when the
+// harness sends one, and otherwise the root.
+func readRouteCall(in *bufio.Reader, format, root string) (routeCall, string) {
+	if in == nil {
+		return routeCall{}, "hook payload is unreadable: no stdin"
+	}
+
+	raw, err := io.ReadAll(io.LimitReader(in, maxRoutePayloadBytes+1))
+	if err != nil {
+		return routeCall{}, fmt.Sprintf("hook payload is unreadable: %v", err)
+	}
+
+	if len(raw) > maxRoutePayloadBytes {
+		return routeCall{}, "hook payload is too large"
+	}
+
+	var payload map[string]any
+	if err := json.Unmarshal(raw, &payload); err != nil || payload == nil {
+		return routeCall{}, "hook payload is not a JSON object"
+	}
+
+	h := routeHarnesses[format]
+	name, _ := payload[h.tool].(string)
+	if name == "" {
+		return routeCall{}, "hook payload names no tool"
+	}
+
+	caller := root
+	if v := payload[h.caller]; h.caller != "" && v != nil {
+		id, ok := v.(string)
+		if !ok || id == "" {
+			return routeCall{}, "hook payload agent identity is not a name"
+		}
+
+		caller = id
+	}
+
+	args, _ := payload[h.args].(map[string]any)
+	switch {
+	case slices.Contains(h.delegation, name):
+		target, _ := args[h.agentArg].(string)
+		if target == "" {
+			return routeCall{}, fmt.Sprintf("hook payload for %q names no delegation target; the route fails closed", name)
+		}
+
+		return routeCall{caller: caller, target: target}, ""
+	case h.skill != "" && name == h.skill:
+		target, _ := args[h.skillArg].(string)
+		if target == "" {
+			return routeCall{}, fmt.Sprintf("hook payload for %q names no skill; the route fails closed", name)
+		}
+
+		return routeCall{caller: caller, target: target, skill: true}, ""
+	case looksLikeDelegation(name):
+		return routeCall{}, fmt.Sprintf("tool %q looks like a delegation or skill call but is not a known one; the route fails closed", name)
+	default:
+		return routeCall{pass: true}, ""
+	}
+}
+
+// looksLikeDelegation reports whether a tool name reads like a subagent or skill call. Such a name that the route does
+// not know is denied, so a renamed delegation tool cannot pass through.
+func looksLikeDelegation(name string) bool {
+	lower := strings.ToLower(name)
+	for _, word := range []string{"agent", "task", "delegat", "skill"} {
+		if strings.Contains(lower, word) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// routeSkill decides a skill call. It allows the call only when the graph is intact and the caller has a uses link to
+// the skill. It returns a deny code and reason, or an empty reason to allow.
+func routeSkill(m agentassembly.AssemblyManifest, caller, skill string) (string, string) {
+	digest, err := agentassembly.Digest(m.Graph)
+	if err != nil || digest != m.Digest {
+		return agentassembly.RouteCodeDigestMismatch, "assembly digest does not match its graph"
+	}
+
+	diags, err := agentassembly.ValidateExport(m.Graph, agentassembly.Options{})
+	if err != nil {
+		return agentassembly.RouteCodeGraphInvalid, err.Error()
+	}
+
+	if agentassembly.HasErrors(diags) {
+		return agentassembly.RouteCodeGraphInvalid, "graph has validation errors"
+	}
+
+	for _, l := range m.Graph.Links {
+		if l.Type == agentassembly.LinkUses && l.From == caller && l.To == skill {
+			return "", ""
+		}
+	}
+
+	return agentassembly.RouteCodeLinkUndeclared, fmt.Sprintf("no uses link is declared from %q to skill %q", caller, skill)
 }
 
 // routeJev asks the registry for a live decision with a short timeout. It returns stop=true only when the registry

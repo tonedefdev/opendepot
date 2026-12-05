@@ -38,7 +38,7 @@ func TestApplyWritesGrokHookAtProjectPath(t *testing.T) {
 
 func TestGrokHookMergeIsIdempotentAndKeepsForeignEntries(t *testing.T) {
 	existing := `{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"lint.sh"}]}]}}`
-	commands := []string{"opendepot assembly route --assembly assembly.json --digest " + testHookDigest + " --from a --to b --link l1 --format grok-hook"}
+	commands := []string{"opendepot assembly route --assembly assembly.json --digest " + testHookDigest + " --root a --format grok-hook"}
 
 	first, err := grokHookWriter.merge([]byte(existing), commands)
 	if err != nil {

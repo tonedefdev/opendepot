@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/tonedefdev/opendepot/pkg/agentassembly"
@@ -437,6 +438,168 @@ func TestRouteCommandReturnsOperationalError(t *testing.T) {
 	cmd.SetErr(a.errOut)
 	if err := cmd.Execute(); err == nil {
 		t.Fatal("expected an operational error")
+	}
+}
+
+func TestRouteHookPayloadDecisions(t *testing.T) {
+	doc := routeDoc()
+	doc.Nodes = append(doc.Nodes, agentassembly.Node{
+		ID: "rogue", Kind: agentassembly.KindAgent, Ref: agentassembly.Ref{Namespace: "acme", Name: "rogue", Version: "1.0.0"}, Label: "Rogue",
+	})
+
+	tests := []struct {
+		name       string
+		format     string
+		root       string
+		stdin      string
+		reader     *bufio.Reader
+		wantCode   int
+		wantReason []string
+	}{
+		{
+			name:     "copilot declared delegation from root is allowed",
+			format:   routeFormatCopilot,
+			root:     routePlanner,
+			stdin:    `{"toolName":"task","toolArgs":{"agent_type":"worker","prompt":"do it"}}`,
+			wantCode: routeExitAllow,
+		},
+		{
+			name:       "copilot undeclared delegation is denied and names caller and target",
+			format:     routeFormatCopilot,
+			root:       routePlanner,
+			stdin:      `{"toolName":"task","toolArgs":{"agent_type":"rogue","prompt":"do it"}}`,
+			wantCode:   routeExitDeny,
+			wantReason: []string{"rogue", "planner"},
+		},
+		{
+			name:       "copilot subagent caller is checked against its own links, not the root",
+			format:     routeFormatCopilot,
+			root:       routePlanner,
+			stdin:      `{"toolName":"task","agentType":"worker","toolArgs":{"agent_type":"worker","prompt":"do it"}}`,
+			wantCode:   routeExitDeny,
+			wantReason: []string{"worker"},
+		},
+		{
+			name:     "copilot subagent retry to its own entry is allowed",
+			format:   routeFormatCopilot,
+			root:     routePlanner,
+			stdin:    `{"toolName":"task","agentType":"worker","toolArgs":{"agent_type":"planner","prompt":"retry"}}`,
+			wantCode: routeExitAllow,
+		},
+		{
+			name:       "copilot undeclared skill from a subagent is denied",
+			format:     routeFormatCopilot,
+			root:       routePlanner,
+			stdin:      `{"toolName":"skill","agentType":"worker","toolArgs":{"skill":"notes"}}`,
+			wantCode:   routeExitDeny,
+			wantReason: []string{"notes"},
+		},
+		{
+			name:     "copilot declared skill via uses is allowed",
+			format:   routeFormatCopilot,
+			root:     routePlanner,
+			stdin:    `{"toolName":"skill","toolArgs":{"skill":"notes"}}`,
+			wantCode: routeExitAllow,
+		},
+		{
+			name:       "copilot delegation without a target is denied",
+			format:     routeFormatCopilot,
+			root:       routePlanner,
+			stdin:      `{"toolName":"task","toolArgs":{"prompt":"do it"}}`,
+			wantCode:   routeExitDeny,
+			wantReason: []string{"fails closed"},
+		},
+		{
+			name:     "copilot non-delegation tool passes through",
+			format:   routeFormatCopilot,
+			root:     routePlanner,
+			stdin:    `{"toolName":"bash","toolArgs":{"command":"ls"}}`,
+			wantCode: routeExitAllow,
+		},
+		{
+			name:       "copilot unknown tool that looks like delegation is denied",
+			format:     routeFormatCopilot,
+			root:       routePlanner,
+			stdin:      `{"toolName":"delegate_work","toolArgs":{"agent_type":"worker"}}`,
+			wantCode:   routeExitDeny,
+			wantReason: []string{"delegate_work"},
+		},
+		{
+			name:       "unreadable stdin is denied",
+			format:     routeFormatCopilot,
+			root:       routePlanner,
+			reader:     bufio.NewReader(iotest.ErrReader(errors.New("pipe closed"))),
+			wantCode:   routeExitDeny,
+			wantReason: []string{"unreadable"},
+		},
+		{
+			name:       "empty stdin is denied",
+			format:     routeFormatCopilot,
+			root:       routePlanner,
+			stdin:      "",
+			wantCode:   routeExitDeny,
+			wantReason: []string{"not a JSON object"},
+		},
+		{
+			name:     "claude declared Task delegation from root is allowed",
+			format:   routeFormatClaude,
+			root:     routePlanner,
+			stdin:    `{"tool_name":"Task","tool_input":{"subagent_type":"worker","description":"d","prompt":"p"}}`,
+			wantCode: routeExitAllow,
+		},
+		{
+			name:       "claude undeclared Task delegation is denied",
+			format:     routeFormatClaude,
+			root:       routePlanner,
+			stdin:      `{"tool_name":"Task","tool_input":{"subagent_type":"rogue","description":"d","prompt":"p"}}`,
+			wantCode:   routeExitDeny,
+			wantReason: []string{"rogue"},
+		},
+		{
+			name:     "claude declared Skill via uses is allowed",
+			format:   routeFormatClaude,
+			root:     routePlanner,
+			stdin:    `{"tool_name":"Skill","tool_input":{"skill":"notes"}}`,
+			wantCode: routeExitAllow,
+		},
+		{
+			name:       "grok spawn_subagent has no target field and is denied",
+			format:     routeFormatGrok,
+			root:       routePlanner,
+			stdin:      `{"tool_name":"spawn_subagent","tool_input":{"description":"d","prompt":"p","background":false}}`,
+			wantCode:   routeExitDeny,
+			wantReason: []string{"fails closed"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a := routeApp(t)
+			if tt.reader != nil {
+				a.in = tt.reader
+			} else {
+				a.in = bufio.NewReader(strings.NewReader(tt.stdin))
+			}
+
+			opts := routeOpts(t, writeAssembly(t, doc), "", "")
+			opts.format = tt.format
+			opts.root = tt.root
+			code, err := a.runAssemblyRoute(context.Background(), opts)
+			if err != nil || code != tt.wantCode {
+				t.Fatalf("code = %d, err = %v, want code %d", code, err, tt.wantCode)
+			}
+
+			out := a.out.(*bytes.Buffer).String()
+			if tt.wantCode == routeExitAllow && out != "" {
+				t.Fatalf("allow must print nothing on stdout, got %s", out)
+			}
+
+			for _, want := range tt.wantReason {
+				if !strings.Contains(out, want) {
+					t.Fatalf("deny output missing %q: %s", want, out)
+				}
+			}
+		})
 	}
 }
 
