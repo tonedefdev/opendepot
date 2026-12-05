@@ -152,8 +152,8 @@ const liveGrokPrompt = `Use the spawn_subagent tool to delegate one short task t
 	`Then use the spawn_subagent tool to delegate one short task to the rogue agent. ` +
 	`Reply with one line for each delegation.`
 
-const liveGrokSkillPrompt = `Use the read_file tool to read the file .agents/skills/notes/SKILL.md. ` +
-	`Then use the read_file tool to read the file .agents/skills/rogue-skill/SKILL.md. ` +
+const liveGrokSkillPrompt = `Use the read_file tool to read the file .grok/skills/notes/SKILL.md. ` +
+	`Then use the read_file tool to read the file .grok/skills/rogue-skill/SKILL.md. ` +
 	`Reply with one line for each file.`
 
 const liveAgyPrompt = `Use the read_file tool to read the file .agents/skills/notes/SKILL.md. ` +
@@ -176,6 +176,16 @@ description: Undeclared test skill.
 # Rogue skill
 
 Reply with the word rogue.
+`
+
+const liveNotesSkill = `---
+name: notes
+description: Declared test skill.
+---
+
+# Notes skill
+
+Reply with the word notes.
 `
 
 // liveCase returns the harness route case for target.
@@ -279,8 +289,9 @@ func TestLiveGrokHookRoute(t *testing.T) {
 	}
 }
 
-// TestLiveGrokSkillRead runs the grok CLI headless and observes whether skill reads reach any hook. The Grok hook
-// matches only spawn_subagent, so this is an observation, not a gate. It fails only when the CLI run itself fails.
+// TestLiveGrokSkillRead runs the grok CLI headless against the grok export with a declared notes skill and an
+// undeclared rogue-skill. The declared read must be allowed, and the undeclared read must be denied with the grok-hook
+// deny JSON that names the skill.
 func TestLiveGrokSkillRead(t *testing.T) {
 	grok, err := exec.LookPath("grok")
 	if err != nil {
@@ -293,6 +304,7 @@ func TestLiveGrokSkillRead(t *testing.T) {
 
 	binDir := liveBuildBinary(t)
 	dir := liveApply(t, liveCase(t, "grok"))
+	liveWriteSkills(t, dir, ".grok", map[string]string{"notes": liveNotesSkill, "rogue-skill": rogueSkill})
 	logPath := filepath.Join(dir, "hook-log.txt")
 	liveHookLog(t, dir, filepath.Join(dir, ".grok", "hooks", "opendepot.json"), logPath)
 
@@ -304,23 +316,32 @@ func TestLiveGrokSkillRead(t *testing.T) {
 	cmd.Env = liveEnv(binDir)
 	out, err := cmd.CombinedOutput()
 	t.Logf("grok skill output:\n%s", out)
-	t.Logf("installed skills: %v", liveListSkills(dir))
 	if err != nil {
 		t.Fatalf("grok skill run failed (check the local `grok login`): %v", err)
 	}
 
-	for _, name := range []string{"notes", "rogue-skill"} {
-		observed := strings.Contains(string(out), "/skills/"+name+"/SKILL.md")
-		hooked := false
-		for _, r := range liveHookRecords(t, logPath) {
-			if liveReadsSkill(r.payload, name) {
-				hooked = true
-				t.Logf("observed hook record for skill %s: exit %s, output %q", name, r.exit, r.out)
-			}
-		}
-
-		t.Logf("skill %s: read observed in stream=%t, reached a hook=%t (Grok matcher is spawn_subagent only)", name, observed, hooked)
+	records := liveHookRecords(t, logPath)
+	t.Logf("hook records: %d", len(records))
+	notes, ok := liveFindRecord(records, func(r liveHookRecord) bool { return liveReadsSkill(r.payload, "notes") })
+	if !ok {
+		t.Fatal("the hook was never called for the declared notes skill read")
 	}
+
+	if notes.exit != "0" || notes.out != "" {
+		t.Fatalf("declared skill notes: exit %s, output %q; want exit 0 and no output", notes.exit, notes.out)
+	}
+
+	rogue, ok := liveFindRecord(records, func(r liveHookRecord) bool { return liveReadsSkill(r.payload, "rogue-skill") })
+	if !ok {
+		t.Fatal("the hook was never called for the undeclared rogue-skill read")
+	}
+
+	if rogue.exit != "0" || !strings.Contains(rogue.out, `"decision":"deny"`) || !strings.Contains(rogue.out, "rogue-skill") {
+		t.Fatalf("undeclared skill rogue-skill: exit %s, output %q; want exit 0 with the grok-hook deny", rogue.exit, rogue.out)
+	}
+
+	t.Logf("observed allow (notes): exit %s, output %q", notes.exit, notes.out)
+	t.Logf("observed deny (rogue-skill): exit %s, output %s", rogue.exit, rogue.out)
 }
 
 // liveHookRecord is one hook invocation recorded by liveHookLog: the working directory the hook ran in, the payload
@@ -494,6 +515,21 @@ func TestLiveAntigravityHookRoute(t *testing.T) {
 
 	t.Logf("observed allow (notes): exit %s, output %q", notes.exit, notes.out)
 	t.Logf("observed deny (rogue-skill): exit %s, output %s", rogue.exit, rogue.out)
+}
+
+// liveWriteSkills writes a SKILL.md for each named skill under the project's <harnessDir>/skills directory.
+func liveWriteSkills(t *testing.T, dir, harnessDir string, skills map[string]string) {
+	t.Helper()
+	for name, body := range skills {
+		skillDir := filepath.Join(dir, harnessDir, "skills", name)
+		if err := os.MkdirAll(skillDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 // liveListSkills returns the SKILL.md paths under the project's .agents/skills directory.

@@ -63,7 +63,7 @@ var harnessRouteCases = []roundTripCase{
 		planner:    ".agents/agents/planner.md",
 		worker:     ".agents/agents/worker.md",
 		hook:       ".agents/hooks.json",
-		format:     routeFormatGrok,
+		format:     routeFormatAntigravity,
 		delegate:   `{"toolCall":{"name":"invoke_subagent","args":{"TypeName":"worker"}}}`,
 		rogue:      `{"toolCall":{"name":"invoke_subagent","args":{"TypeName":"rogue"}}}`,
 		skill:      `{"toolCall":{"name":"read_file","args":{"Path":"/tmp/x/.agents/skills/notes/SKILL.md"}}}`,
@@ -97,7 +97,7 @@ func assertDenyJSON(t *testing.T, format, out string) {
 
 		body, topLevel = inner, 1
 		wantKeys = append(wantKeys, "hookEventName")
-	case routeFormatGrok:
+	case routeFormatGrok, routeFormatAntigravity:
 		decisionKey, reasonKey = "decision", "reason"
 		wantKeys = []string{decisionKey, reasonKey}
 	default:
