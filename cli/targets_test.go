@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -18,7 +19,7 @@ func TestInstallTargetsDefaultToUserHomeFolders(t *testing.T) {
 	}{
 		{
 			name: "skill",
-			e:    entry{kind: kindSkill, name: "lint"},
+			e:    entry{kind: kindSkill, name: "lint", scope: scopeUser},
 			want: []string{
 				filepath.Join(home, ".copilot", "skills", "lint"),
 				filepath.Join(home, ".claude", "skills", "lint"),
@@ -26,7 +27,7 @@ func TestInstallTargetsDefaultToUserHomeFolders(t *testing.T) {
 		},
 		{
 			name: "agent",
-			e:    entry{kind: kindAgent, name: "reviewer"},
+			e:    entry{kind: kindAgent, name: "reviewer", scope: scopeUser},
 			want: []string{
 				filepath.Join(home, ".copilot", "agents", "reviewer.agent.md"),
 				filepath.Join(home, ".claude", "agents", "reviewer.md"),
@@ -63,7 +64,7 @@ func TestInstallTargetsCodexUsesCodexLayouts(t *testing.T) {
 	home := os.Getenv("HOME")
 	p := &project{targets: []string{targetCodex}}
 
-	skill, err := p.installTargets(entry{kind: kindSkill, name: "lint"})
+	skill, err := p.installTargets(entry{kind: kindSkill, name: "lint", scope: scopeUser})
 	if err != nil {
 		t.Fatalf("installTargets() skill error = %v", err)
 	}
@@ -72,7 +73,7 @@ func TestInstallTargetsCodexUsesCodexLayouts(t *testing.T) {
 		t.Fatalf("codex skill target = %+v, want %q", skill, want)
 	}
 
-	agent, err := p.installTargets(entry{kind: kindAgent, name: "reviewer"})
+	agent, err := p.installTargets(entry{kind: kindAgent, name: "reviewer", scope: scopeUser})
 	if err != nil {
 		t.Fatalf("installTargets() agent error = %v", err)
 	}
@@ -113,9 +114,81 @@ func TestAgentTargetAcceptsByFormat(t *testing.T) {
 	}
 }
 
+func TestInstallTargetsProjectScopeUsesProjectFolders(t *testing.T) {
+	p := &project{targets: []string{targetCopilot, targetClaude, targetCodex, targetAgentsMD}}
+
+	cases := []struct {
+		name string
+		e    entry
+		want []string
+	}{
+		{
+			name: "skill",
+			e:    entry{kind: kindSkill, name: "lint", scope: scopeProject},
+			want: []string{".github/skills/lint", ".claude/skills/lint", ".agents/skills/lint", agentsMDFile},
+		},
+		{
+			name: "agent",
+			e:    entry{kind: kindAgent, name: "reviewer", scope: scopeProject},
+			want: []string{".github/agents/reviewer.agent.md", ".claude/agents/reviewer.md", ".codex/agents/reviewer.toml", agentsMDFile},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := p.installTargets(tc.e)
+			if err != nil {
+				t.Fatalf("installTargets() error = %v", err)
+			}
+
+			if len(got) != len(tc.want) {
+				t.Fatalf("installTargets() returned %d targets, want %d", len(got), len(tc.want))
+			}
+
+			for i := range got {
+				if got[i].path != tc.want[i] {
+					t.Fatalf("target %d path = %q, want %q", i, got[i].path, tc.want[i])
+				}
+			}
+		})
+	}
+}
+
+func TestInstallTargetsUserScopeSkipsAgentsMD(t *testing.T) {
+	isolateHome(t)
+	home := os.Getenv("HOME")
+
+	got, err := (&project{targets: []string{targetAgentsMD, targetCopilot}}).installTargets(entry{kind: kindAgent, name: "reviewer", scope: scopeUser})
+	if err != nil {
+		t.Fatalf("installTargets() error = %v", err)
+	}
+
+	if want := filepath.Join(home, ".copilot", "agents", "reviewer.agent.md"); len(got) != 1 || got[0].path != want {
+		t.Fatalf("installTargets() = %+v, want only the copilot user target %q", got, want)
+	}
+
+	if _, err := (&project{targets: []string{targetAgentsMD}}).installTargets(entry{kind: kindAgent, name: "reviewer", scope: scopeUser}); err == nil {
+		t.Fatal("installTargets() with agents-md only and user scope returned no error")
+	}
+}
+
+func TestInstallTargetsRejectsUserGrokAndInvalidScope(t *testing.T) {
+	isolateHome(t)
+
+	_, err := (&project{targets: []string{targetGrok}}).installTargets(entry{kind: kindAgent, name: "reviewer", scope: scopeUser})
+	if err == nil || !strings.Contains(err.Error(), "grok has no user-level layout") {
+		t.Fatalf("installTargets() grok user error = %v", err)
+	}
+
+	_, err = (&project{targets: []string{targetCopilot}}).installTargets(entry{kind: kindAgent, name: "reviewer"})
+	if err == nil || !strings.Contains(err.Error(), "invalid scope") {
+		t.Fatalf("installTargets() missing scope error = %v", err)
+	}
+}
+
 func TestInstallTargetsCustomPathStaysProjectRelative(t *testing.T) {
 	p := &project{targets: []string{targetCopilot}}
-	got, err := p.installTargets(entry{kind: kindSkill, name: "lint", path: ".github/skills/release-notes"})
+	got, err := p.installTargets(entry{kind: kindSkill, name: "lint", scope: scopeProject, path: ".github/skills/release-notes"})
 	if err != nil {
 		t.Fatalf("installTargets() error = %v", err)
 	}

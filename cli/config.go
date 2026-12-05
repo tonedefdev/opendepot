@@ -88,6 +88,7 @@ type entry struct {
 	source     string
 	constraint string
 	signingKey string
+	scope      string
 	path       string
 	managed    string
 	mcpTargets []installTarget
@@ -283,6 +284,12 @@ const (
 	scopeUser    = "user"
 )
 
+// targetGrok is the Grok Build harness. It has project paths only.
+const targetGrok = "grok"
+
+// projectCopilotDir is the project folder that holds Copilot skills and agents.
+const projectCopilotDir = ".github"
+
 // validateScope requires scope to be "project" or "user". The value has no default, so a missing scope is an error.
 func validateScope(scope string) error {
 	switch scope {
@@ -312,7 +319,7 @@ func newEntry(kind entryKind, b entryBlock) (entry, error) {
 		return entry{}, err
 	}
 
-	e := entry{kind: kind, name: b.Name, source: b.Source, constraint: b.Version}
+	e := entry{kind: kind, name: b.Name, source: b.Source, constraint: b.Version, scope: b.Scope}
 	if b.SigningKey != nil {
 		key := strings.ToUpper(strings.TrimSpace(*b.SigningKey))
 		if !fingerprintPattern.MatchString(key) {
@@ -326,6 +333,10 @@ func newEntry(kind entryKind, b entryBlock) (entry, error) {
 		p := filepath.Clean(*b.Path)
 		if p == "." || !filepath.IsLocal(p) || p == agentsMDFile {
 			return entry{}, fmt.Errorf("path %q must be a relative path inside the project", *b.Path)
+		}
+
+		if b.Scope == scopeUser {
+			return entry{}, fmt.Errorf(`path %q is project-relative; a custom path requires scope = "project"`, *b.Path)
 		}
 
 		e.path = p
@@ -352,6 +363,10 @@ func newMCPEntry(b mcpBlock, host string) (entry, error) {
 
 	if err := validateScope(b.Scope); err != nil {
 		return entry{}, err
+	}
+
+	if b.Scope == scopeUser {
+		return entry{}, fmt.Errorf(`mcp_server writes project MCP config files; scope must be "project"`)
 	}
 
 	managed, err := mcpManagedName(src)
@@ -429,8 +444,8 @@ type installTarget struct {
 	path  string
 }
 
-// installTargets resolves where an entry is installed. A custom path replaces the default targets.
-// The copilot, claude, and codex targets are user-level folders under the home directory. Agent targets
+// installTargets resolves where an entry is installed. A custom path replaces the default targets. The scope picks
+// the layout: project scope writes under the project, and user scope writes under the home directory. Agent targets
 // are filtered by entry format once the archive is staged. See agentTargetAccepts.
 func (p *project) installTargets(e entry) ([]installTarget, error) {
 	if e.kind == kindMCP {
@@ -441,47 +456,62 @@ func (p *project) installTargets(e entry) ([]installTarget, error) {
 		return []installTarget{{label: targetCustom, path: e.path}}, nil
 	}
 
+	if e.scope != scopeProject && e.scope != scopeUser {
+		return nil, fmt.Errorf("entry %s has invalid scope %q; must be \"project\" or \"user\"", e.name, e.scope)
+	}
+
+	base := ""
+	if e.scope == scopeUser {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, fmt.Errorf("resolve home directory for user scope: %w", err)
+		}
+
+		base = home
+	}
+
 	var targets []installTarget
 	for _, t := range p.targets {
 		if t == targetAgentsMD {
-			targets = append(targets, installTarget{label: t, path: agentsMDFile})
+			if e.scope == scopeProject {
+				targets = append(targets, installTarget{label: t, path: agentsMDFile})
+			}
 
 			continue
 		}
 
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return nil, fmt.Errorf("resolve home directory for %s target: %w", t, err)
+		if t == targetGrok && e.scope == scopeUser {
+			return nil, fmt.Errorf("grok has no user-level layout; set scope = \"project\" for %s", e.name)
 		}
 
 		switch t {
 		case targetCopilot, targetClaude:
-			root := copilotHomeDir
-			if t == targetClaude {
-				root = claudeHomeDir
+			root := claudeHomeDir
+			file := e.name + ".md"
+			if t == targetCopilot {
+				root = copilotHomeDir
+				file = e.name + ".agent.md"
+				if e.scope == scopeProject {
+					root = projectCopilotDir
+				}
 			}
 
 			if e.kind == kindSkill {
-				targets = append(targets, installTarget{label: t, path: filepath.Join(home, root, "skills", e.name)})
+				targets = append(targets, installTarget{label: t, path: filepath.Join(base, root, "skills", e.name)})
 			} else {
-				file := e.name + ".agent.md"
-				if t == targetClaude {
-					file = e.name + ".md"
-				}
-
-				targets = append(targets, installTarget{label: t, path: filepath.Join(home, root, "agents", file)})
+				targets = append(targets, installTarget{label: t, path: filepath.Join(base, root, "agents", file)})
 			}
 		case targetCodex:
 			if e.kind == kindSkill {
-				targets = append(targets, installTarget{label: t, path: filepath.Join(home, agentsHomeDir, "skills", e.name)})
+				targets = append(targets, installTarget{label: t, path: filepath.Join(base, agentsHomeDir, "skills", e.name)})
 			} else {
-				targets = append(targets, installTarget{label: t, path: filepath.Join(home, codexHomeDir, "agents", e.name+".toml")})
+				targets = append(targets, installTarget{label: t, path: filepath.Join(base, codexHomeDir, "agents", e.name+".toml")})
 			}
 		}
 	}
 
 	if len(targets) == 0 {
-		return nil, fmt.Errorf("no install targets for %s: set targets in the opendepot block or a path on the entry", e.name)
+		return nil, fmt.Errorf("no install targets for %s at scope %q: set targets in the opendepot block or a path on the entry", e.name, e.scope)
 	}
 
 	return targets, nil

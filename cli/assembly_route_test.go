@@ -209,6 +209,32 @@ func TestRouteDigestMismatchDenies(t *testing.T) {
 	}
 }
 
+func TestRouteDigestFlagDeniesMismatch(t *testing.T) {
+	doc := routeDoc()
+	path := writeAssembly(t, doc)
+	digest, err := agentassembly.Digest(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	a := routeApp(t)
+	opts := routeOpts(t, path, routePlanner, routeWorker)
+	opts.digest = digest
+	if code, err := a.runAssemblyRoute(context.Background(), opts); err != nil || code != routeExitAllow {
+		t.Fatalf("matching digest: code = %d, err = %v", code, err)
+	}
+
+	opts.digest = "sha256:" + strings.Repeat("0", 64)
+	code, err := a.runAssemblyRoute(context.Background(), opts)
+	if err != nil || code != routeExitDeny {
+		t.Fatalf("mismatched digest: code = %d, err = %v", code, err)
+	}
+
+	if !strings.Contains(a.errOut.(*bytes.Buffer).String(), agentassembly.RouteCodeDigestMismatch) {
+		t.Fatalf("deny output missing %s: %q", agentassembly.RouteCodeDigestMismatch, a.errOut.(*bytes.Buffer).String())
+	}
+}
+
 func TestRouteOperationalErrors(t *testing.T) {
 	dir := t.TempDir()
 	badJSON := filepath.Join(dir, "bad.json")

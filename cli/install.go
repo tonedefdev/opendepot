@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -550,6 +551,10 @@ func (a *app) applyProject(ctx context.Context, opts applyOptions) error {
 	var staged []*stagedEntry
 	all := append(append([]entry{}, proj.entries...), proj.mcpServers...)
 	for _, e := range all {
+		if e.kind != kindMCP && e.path == "" && e.scope == scopeUser && slices.Contains(proj.targets, targetAgentsMD) {
+			fmt.Fprintf(a.out, "notice: %s: agents-md is project-only and is skipped for scope = \"user\"\n", e.source)
+		}
+
 		targets, err := proj.installTargets(e)
 		if err != nil {
 			return err

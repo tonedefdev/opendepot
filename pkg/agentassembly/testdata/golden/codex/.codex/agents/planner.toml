@@ -1,0 +1,3 @@
+name = "planner"
+description = "Plans the release"
+developer_instructions = "# Plans the release\n\n## Skills\n\n- `release-notes`\n\n## Tools\n\n- `github/get_pull_request`\n- `github/list_issues`\n\n## Delegation\n\nDelegate only to `reviewer`, `scanner`, `writer`.\n\n- Run `reviewer` as a subagent with context `summary` (link `delegate-review`).\n- Run `scanner` in parallel (group `research`) with context `outputs`, returning `findings` (link `delegate-scan`).\n- Hand off to `writer` with context `task-only` (link `delegate-write`).\n\n"

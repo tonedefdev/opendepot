@@ -12,7 +12,7 @@ var (
 	validLinks   = []string{LinkUses, LinkCalls, LinkDelegates, LinkRetry}
 	validModes   = []string{ModeSubagent, ModeHandoff, ModeParallel}
 	validContext = []string{ContextTaskOnly, ContextSummary, ContextFullTranscript, ContextOutputs}
-	validTargets = []string{TargetCopilot, TargetClaude, TargetAgentsMD}
+	validTargets = []string{TargetCopilot, TargetClaude, TargetCodex, TargetGrok, TargetAntigravity, TargetAgentsMD}
 	validDecided = []string{DecidedByJev, DecidedByUser}
 
 	// refNamePattern bounds the namespace and name of a published resource so they cannot carry separators, quotes,
@@ -28,7 +28,7 @@ var (
 // ID resolves, every enum is valid, and every field is used by the link type that owns it.
 func checkStructure(doc Document) error {
 	if !slices.Contains(validTargets, doc.Target) {
-		return structural("target %q is not one of copilot, claude, agents-md", doc.Target)
+		return structural("target %q is not one of copilot, claude, codex, grok, antigravity, agents-md", doc.Target)
 	}
 
 	nodes := make(map[string]bool, len(doc.Nodes))

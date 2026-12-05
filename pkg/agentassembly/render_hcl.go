@@ -17,11 +17,12 @@ var hclBlockTypes = map[string]string{
 	KindMCPServer: "mcp_server",
 }
 
-// RenderHCL returns the pinned opendepot.hcl for the document. It writes an opendepot block with the target, and one
-// agent, agent_skill, or mcp_server block for each node, labeled by node ID. Each source is
-// registryHost/namespace/name, and each version must be an exact version. RenderHCL does not resolve constraints, so
-// the export step must pin them first. It refuses a document with validation errors, and a document with any
-// placeholder node.
+// RenderHCL returns the pinned opendepot.hcl for the document. It writes an opendepot block with the registry and the
+// one target, and one block for each node. Each agent and agent_skill block is labeled by node ID and has a source of
+// registryHost/namespace/name. Each mcp_server block is labeled namespace/name, with destinations set to the target.
+// Every block has scope = "project". Each version must be an exact version. RenderHCL does not resolve constraints, so
+// the export step must pin them first. For agents-md, mcp_server nodes are not exported, and a comment says so. It
+// refuses a document with validation errors, and a document with any placeholder node.
 func RenderHCL(doc Document, target, registryHost string) ([]byte, error) {
 	if target == "" {
 		target = doc.Target
@@ -42,15 +43,29 @@ func RenderHCL(doc Document, target, registryHost string) ([]byte, error) {
 	g := newGraph(doc)
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "opendepot {\n  targets = [%s]\n}\n", hclQuote(target))
+	fmt.Fprintf(&b, "opendepot {\n  registry = %s\n  targets  = [%s]\n}\n", hclQuote(registryHost), hclQuote(target))
 	for _, id := range g.ids {
 		n := g.nodes[id]
 		if !pinnedVersion.MatchString(n.Ref.Version) {
 			return nil, fmt.Errorf("agentassembly: node %q version %q is not pinned to an exact version", id, n.Ref.Version)
 		}
 
+		if n.Kind == KindMCPServer {
+			if target == TargetAgentsMD {
+				fmt.Fprintf(&b, "\n# mcp_server %s is not exported for agents-md, which has no MCP destination.\n",
+					n.Ref.Namespace+"/"+n.Ref.Name)
+
+				continue
+			}
+
+			fmt.Fprintf(&b, "\nmcp_server %s {\n  version      = %s\n  scope        = \"project\"\n  destinations = [%s]\n}\n",
+				hclQuote(n.Ref.Namespace+"/"+n.Ref.Name), hclQuote(n.Ref.Version), hclQuote(target))
+
+			continue
+		}
+
 		source := registryHost + "/" + n.Ref.Namespace + "/" + n.Ref.Name
-		fmt.Fprintf(&b, "\n%s %s {\n  source  = %s\n  version = %s\n}\n",
+		fmt.Fprintf(&b, "\n%s %s {\n  source  = %s\n  version = %s\n  scope   = \"project\"\n}\n",
 			hclBlockTypes[n.Kind], hclQuote(id), hclQuote(source), hclQuote(n.Ref.Version))
 	}
 

@@ -97,6 +97,12 @@ func (g *graph) platformFile(target, id string) File {
 	switch target {
 	case TargetClaude:
 		return File{Path: path.Join(".claude", "agents", id+".md"), Content: g.claudeAgent(id)}
+	case TargetCodex:
+		return File{Path: path.Join(".codex", "agents", id+".toml"), Content: g.codexAgent(id)}
+	case TargetGrok:
+		return File{Path: path.Join(".grok", "agents", id+".md"), Content: g.markdownAgent(id)}
+	case TargetAntigravity:
+		return File{Path: path.Join(".agents", "agents", id+".md"), Content: g.markdownAgent(id)}
 	case TargetAgentsMD:
 		return File{Path: path.Join(id, "AGENTS.md"), Content: g.agentsMD(id)}
 	default:
@@ -151,6 +157,33 @@ func (g *graph) claudeAgent(id string) []byte {
 
 	b.WriteString("---\n\n")
 	g.writeBody(&b, id, false)
+
+	return []byte(b.String())
+}
+
+// codexAgent writes a Codex custom agent TOML file. The body is the developer_instructions value. Codex has no skills
+// or tools keys, so those go in the body sections.
+func (g *graph) codexAgent(id string) []byte {
+	var body strings.Builder
+	g.writeBody(&body, id, true)
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "name = %s\n", jsonString(id))
+	fmt.Fprintf(&b, "description = %s\n", jsonString(g.label(id)))
+	fmt.Fprintf(&b, "developer_instructions = %s\n", jsonString(body.String()))
+
+	return []byte(b.String())
+}
+
+// markdownAgent writes a Markdown agent file with name and description in YAML frontmatter. The skills and tools go in
+// body sections, so the file uses no harness-specific frontmatter keys.
+func (g *graph) markdownAgent(id string) []byte {
+	var b strings.Builder
+	b.WriteString("---\n")
+	fmt.Fprintf(&b, "name: %s\n", id)
+	fmt.Fprintf(&b, "description: %s\n", jsonString(g.label(id)))
+	b.WriteString("---\n\n")
+	g.writeBody(&b, id, true)
 
 	return []byte(b.String())
 }

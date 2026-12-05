@@ -1,0 +1,3 @@
+name = "writer"
+description = "Writes the release notes"
+developer_instructions = "# Writes the release notes\n\n## Skills\n\n- `changelog`\n\n"

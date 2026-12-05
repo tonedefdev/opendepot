@@ -62,13 +62,13 @@ func writeProject(t *testing.T, dir, host, signingKey string) {
 agent_skill "lint" {
   source  = "%[1]s/acme/lint"
   version = ">= 1.0.0"%[2]s
-  scope   = "project"
+  scope   = "user"
 }
 
 agent "reviewer" {
   source  = "%[1]s/acme/reviewer"
   version = ">= 1.0.0"%[2]s
-  scope   = "project"
+  scope   = "user"
 }
 `, host, pin)
 	if err := os.WriteFile(filepath.Join(dir, configFileName), []byte(body), 0o644); err != nil {
@@ -108,7 +108,7 @@ func writeSkillProject(t *testing.T, dir, host, version string) {
 agent_skill "lint" {
   source  = "%[1]s/acme/lint"
   version = "%[2]s"
-  scope   = "project"
+  scope   = "user"
 }
 `, host, version)
 	if err := os.WriteFile(filepath.Join(dir, configFileName), []byte(body), 0o644); err != nil {
@@ -157,9 +157,8 @@ func TestInitInstallsAllTargetsAndIsIdempotent(t *testing.T) {
 		}
 	}
 
-	agents := readFile(t, filepath.Join(dir, agentsMDFile))
-	if strings.Count(agents, agentsBeginPrefix) != 2 {
-		t.Fatalf("expected two AGENTS.md blocks:\n%s", agents)
+	if _, err := os.Stat(filepath.Join(dir, agentsMDFile)); !os.IsNotExist(err) {
+		t.Fatalf("AGENTS.md was written for user-scope entries: %v", err)
 	}
 
 	lock := readFile(t, filepath.Join(dir, lockFileName))
@@ -169,10 +168,6 @@ func TestInitInstallsAllTargetsAndIsIdempotent(t *testing.T) {
 
 	if got := readFile(t, filepath.Join(dir, lockFileName)); got != lock {
 		t.Fatalf("second apply changed the lock file:\n%s\n---\n%s", lock, got)
-	}
-
-	if got := readFile(t, filepath.Join(dir, agentsMDFile)); got != agents {
-		t.Fatalf("second apply changed AGENTS.md")
 	}
 
 	if err := a.verifyProject(); err != nil {
