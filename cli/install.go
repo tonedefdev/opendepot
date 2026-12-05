@@ -182,6 +182,8 @@ func agentTargetAccepts(label string, toml bool) bool {
 		return true
 	case targetCodex:
 		return toml
+	case targetGrok:
+		return !toml
 	default:
 		return !toml
 	}
@@ -690,6 +692,11 @@ func (a *app) applyProject(ctx context.Context, opts applyOptions) error {
 		}
 	}
 
+	hookPlans, err := a.planHooks(proj.hooks, staged)
+	if err != nil {
+		return err
+	}
+
 	if opts.dryRun {
 		return a.printPlan(staged, prev, existing, agentsContent, stale, opts.force)
 	}
@@ -749,6 +756,10 @@ func (a *app) applyProject(ctx context.Context, opts applyOptions) error {
 		if err := writeFileNoFollow(a.path(agentsMDFile), []byte(agentsContent), 0o644); err != nil {
 			return err
 		}
+	}
+
+	if err := a.writeHooks(hookPlans); err != nil {
+		return err
 	}
 
 	agentsBlocks, err := parseAgentsBlocks(agentsContent)

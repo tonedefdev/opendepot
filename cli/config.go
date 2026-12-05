@@ -18,7 +18,7 @@ const configFileName = "opendepot.hcl"
 
 var (
 	fingerprintPattern = regexp.MustCompile(`^[0-9A-F]{40}$`)
-	validTargets       = map[string]bool{targetCopilot: true, targetClaude: true, targetCodex: true, targetAgentsMD: true}
+	validTargets       = map[string]bool{targetCopilot: true, targetClaude: true, targetCodex: true, targetGrok: true, targetAgentsMD: true}
 )
 
 type entryKind string
@@ -337,9 +337,6 @@ const (
 	scopeUser    = "user"
 )
 
-// targetGrok is the Grok Build harness. It has project paths only.
-const targetGrok = "grok"
-
 // targetAntigravity is the Antigravity CLI harness, which reads hooks from the agy project layout.
 const targetAntigravity = "antigravity"
 
@@ -490,11 +487,11 @@ func validMCPTarget(t string) (installTarget, error) {
 
 	clean := filepath.Clean(t)
 	if !filepath.IsLocal(clean) || clean == "." || clean == agentsMDFile || clean == configFileName || clean == lockFileName {
-		return installTarget{}, fmt.Errorf("destination %q must be copilot, claude, codex, or a relative .json or .toml path inside the project", t)
+		return installTarget{}, fmt.Errorf("destination %q must be copilot, claude, codex, grok, or a relative .json or .toml path inside the project", t)
 	}
 
 	if !strings.HasSuffix(clean, ".json") && !strings.HasSuffix(clean, ".toml") {
-		return installTarget{}, fmt.Errorf("destination %q must be copilot, claude, codex, or a relative .json or .toml path inside the project", t)
+		return installTarget{}, fmt.Errorf("destination %q must be copilot, claude, codex, grok, or a relative .json or .toml path inside the project", t)
 	}
 
 	for _, p := range mcpNamedPaths {
@@ -591,6 +588,12 @@ func (p *project) installTargets(e entry) ([]installTarget, error) {
 				targets = append(targets, installTarget{label: t, path: filepath.Join(base, agentsHomeDir, "skills", e.name)})
 			} else {
 				targets = append(targets, installTarget{label: t, path: filepath.Join(base, codexHomeDir, "agents", e.name+".toml")})
+			}
+		case targetGrok:
+			if e.kind == kindSkill {
+				targets = append(targets, installTarget{label: t, path: filepath.Join(grokProjectDir, "skills", e.name)})
+			} else {
+				targets = append(targets, installTarget{label: t, path: filepath.Join(grokProjectDir, "agents", e.name+".md")})
 			}
 		}
 	}

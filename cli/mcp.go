@@ -27,6 +27,7 @@ var mcpNamedPaths = map[string]string{
 	targetCopilot: mcp.CopilotConfigPath,
 	targetClaude:  mcp.ClaudeConfigPath,
 	targetCodex:   mcp.CodexConfigPath,
+	targetGrok:    grokProjectDir + "/config.toml",
 }
 
 // mcpUserPaths maps the mcp_server targets that support scope = "user" to config files relative to the home directory.

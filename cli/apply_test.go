@@ -995,6 +995,121 @@ func TestLockedUnavailableVersionRequiresUpgrade(t *testing.T) {
 	}
 }
 
+// writeHookProject writes a project with one project-scoped skill for each target and the given hook blocks.
+func writeHookProject(t *testing.T, dir, host, targets, hooks string) {
+	t.Helper()
+	body := fmt.Sprintf(`opendepot {
+  targets = [%[2]s]
+}
+
+agent_skill "lint" {
+  source  = "%[1]s/acme/lint"
+  version = "1.0.0"
+  scope   = "project"
+}
+%[3]s`, host, targets, hooks)
+	if err := os.WriteFile(filepath.Join(dir, configFileName), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writeHookAssembly(t *testing.T, dir string) {
+	t.Helper()
+	body := `{"digest":"` + testHookDigest + `","graph":{"links":[{"id":"l1","from":"a","to":"b","type":"delegates"}]}}`
+	if err := os.WriteFile(filepath.Join(dir, "assembly.json"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestApplyWritesCopilotHookIdempotently(t *testing.T) {
+	isolateHome(t)
+	reg := newFakeRegistry(t)
+	publishStandard(t, reg)
+	dir := t.TempDir()
+	writeHookProject(t, dir, reg.host, `"copilot"`, "\nhook \"copilot\" {\n  assembly = \"assembly.json\"\n}\n")
+	writeHookAssembly(t, dir)
+
+	if err := testApp(reg, dir).applyProject(context.Background(), applyOptions{}); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+
+	hookPath := filepath.Join(dir, copilotHookPath)
+	first := readFile(t, hookPath)
+	if !strings.Contains(first, "--format copilot") || !strings.Contains(first, "--digest "+testHookDigest) {
+		t.Fatalf("copilot hook is missing the route handler:\n%s", first)
+	}
+
+	if err := testApp(reg, dir).applyProject(context.Background(), applyOptions{}); err != nil {
+		t.Fatalf("re-apply: %v", err)
+	}
+
+	if second := readFile(t, hookPath); second != first {
+		t.Fatalf("re-apply changed the hook file:\n%s\n---\n%s", first, second)
+	}
+}
+
+func TestApplyKeepsUnparseableHookFile(t *testing.T) {
+	isolateHome(t)
+	reg := newFakeRegistry(t)
+	publishStandard(t, reg)
+	dir := t.TempDir()
+	writeHookProject(t, dir, reg.host, `"copilot"`, "\nhook \"copilot\" {\n  assembly = \"assembly.json\"\n}\n")
+	writeHookAssembly(t, dir)
+
+	hookPath := filepath.Join(dir, copilotHookPath)
+	if err := os.MkdirAll(filepath.Dir(hookPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(hookPath, []byte("{not json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := testApp(reg, dir).applyProject(context.Background(), applyOptions{}); err == nil {
+		t.Fatal("apply succeeded over an unparseable hook file")
+	}
+
+	if got := readFile(t, hookPath); got != "{not json" {
+		t.Fatalf("unparseable hook file was overwritten: %q", got)
+	}
+}
+
+func TestApplyRejectsHookWithoutWriter(t *testing.T) {
+	for _, harness := range []string{"grok", "antigravity"} {
+		t.Run(harness, func(t *testing.T) {
+			isolateHome(t)
+			reg := newFakeRegistry(t)
+			publishStandard(t, reg)
+			dir := t.TempDir()
+			writeHookProject(t, dir, reg.host, `"`+harness+`"`, "\nhook \""+harness+"\" {\n  assembly = \"assembly.json\"\n}\n")
+			writeHookAssembly(t, dir)
+
+			err := testApp(reg, dir).applyProject(context.Background(), applyOptions{})
+			if err == nil || !strings.Contains(err.Error(), harness) {
+				t.Fatalf("apply error = %v, want one naming %s", err, harness)
+			}
+
+			assertNoWrites(t, dir)
+		})
+	}
+}
+
+func TestApplyRejectsHookWithoutInstall(t *testing.T) {
+	isolateHome(t)
+	reg := newFakeRegistry(t)
+	publishStandard(t, reg)
+	dir := t.TempDir()
+	writeHookProject(t, dir, reg.host, `"copilot"`, "\nhook \"claude\" {\n  assembly = \"assembly.json\"\n}\n")
+	writeHookAssembly(t, dir)
+
+	err := testApp(reg, dir).applyProject(context.Background(), applyOptions{})
+	if err == nil || !strings.Contains(err.Error(), "claude") {
+		t.Fatalf("apply error = %v, want one naming claude", err)
+	}
+
+	assertNoWrites(t, dir)
+}
+
 func TestApplyRefusesSymlinkedLockFile(t *testing.T) {
 	isolateHome(t)
 	reg := newFakeRegistry(t)

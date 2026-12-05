@@ -103,6 +103,8 @@ func TestAgentTargetAcceptsByFormat(t *testing.T) {
 		{targetCopilot, false, true},
 		{targetClaude, false, true},
 		{targetAgentsMD, false, true},
+		{targetGrok, true, false},
+		{targetGrok, false, true},
 		{targetCustom, true, true},
 		{targetCustom, false, true},
 	}
