@@ -209,7 +209,7 @@ A `hook` block takes no `scope`. Hooks are project-only, and each harness has on
 | `claude` | `.claude/settings.json` | `PreToolUse` | `Agent\|Task` | `claude-hook` |
 | `codex` | `.codex/hooks.json` | `PreToolUse` | `Agent` | `claude-hook` |
 | `grok` | `.grok/hooks/opendepot.json` | `PreToolUse` | `spawn_subagent` | `grok-hook` |
-| `antigravity` | `.agents/hooks.json` | `PreToolUse` | `invoke_subagent\|read_file` | `grok-hook` |
+| `antigravity` | `.agents/hooks.json` | `PreToolUse` | `invoke_subagent\|read_file` | `antigravity-hook` |
 
 Some harnesses ask you to approve a new project hook before it runs. `apply` prints the step when one applies:
 
@@ -376,7 +376,7 @@ opendepot assembly route \
 | `--jev` | No | Ask the registry for a live stop-retrying decision. An unreachable registry falls back to the saved decision. |
 | `--registry` | No | Registry host for `--jev`. Defaults to the project registry. |
 | `--summary-file` | No | File with a hand-off summary sent with `--jev`. Only the first 4 KiB is read. |
-| `--format` | No | `text` (default, writes to standard error), `copilot-hook`, or `claude-hook` (JSON on standard output). `grok-hook` also writes JSON on standard output, as `{"decision":"deny","reason":...}`, for Grok and Antigravity. |
+| `--format` | No | `text` (default, writes to standard error), `copilot-hook`, or `claude-hook` (JSON on standard output). `grok-hook` also writes JSON on standard output, as `{"decision":"deny","reason":...}`, for Grok. `antigravity-hook` also writes JSON on standard output, as `{"decision":"deny","reason":...}`, for Antigravity. |
 
 | Exit code | Meaning |
 |-----------|---------|
