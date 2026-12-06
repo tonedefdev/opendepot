@@ -28,6 +28,10 @@ agent "gh-actions-debug" {
   version = "0.9.0"
   scope = "project"
 }
+
+hook "claude" {
+  assembly = "assembly.json"
+}
 `);
   });
 
@@ -46,6 +50,10 @@ agent "gh-actions-debug" {
 agent_skill "ui-demo" {
   source = "localhost:8443/opendepot-system/ui-demo"
   scope = "project"
+}
+
+hook "claude" {
+  assembly = "assembly.json"
 }
 `);
   });
@@ -75,37 +83,52 @@ agent_skill "ui-demo" {
     expect(snippet).toContain('source = "registry.example.com\\\\/acme/reviewer"');
   });
 
-  it("maps the selected targets to the CLI target names in a stable order", () => {
+  it("emits only the selected harness and its hook block", () => {
     const snippet = buildAgentConfigSnippet({
       kind: "skill",
       namespace: "acme",
       name: "code-review",
       registryHost: "registry.example.com",
-      targets: ["agents-md", "codex"],
+      target: "codex",
     });
 
-    expect(snippet).toContain('targets = ["codex", "agents-md"]');
+    expect(snippet).toContain('targets = ["codex"]');
+    expect(snippet).not.toContain("claude");
+    expect(snippet.endsWith('\nhook "codex" {\n  assembly = "assembly.json"\n}\n')).toBe(true);
   });
 
-  it("emits every supported harness in display order", () => {
+  it.each(["copilot", "claude", "codex", "grok", "antigravity"] as const)("emits a hook block with no scope for %s", (target) => {
     const snippet = buildAgentConfigSnippet({
-      kind: "skill",
+      kind: "agent",
       namespace: "acme",
-      name: "code-review",
+      name: "reviewer",
       registryHost: "registry.example.com",
-      targets: ["antigravity", "grok", "agents-md", "codex", "copilot", "claude"],
+      target,
     });
 
-    expect(snippet).toContain('targets = ["claude", "copilot", "codex", "grok", "antigravity", "agents-md"]');
+    expect(snippet).toContain(`targets = ["${target}"]`);
+    expect(snippet.endsWith(`\nhook "${target}" {\n  assembly = "assembly.json"\n}\n`)).toBe(true);
   });
 
-  it("falls back to claude when no targets are selected", () => {
+  it("emits no hook block for agents-md", () => {
+    const snippet = buildAgentConfigSnippet({
+      kind: "agent",
+      namespace: "acme",
+      name: "reviewer",
+      registryHost: "registry.example.com",
+      target: "agents-md",
+    });
+
+    expect(snippet).toContain('targets = ["agents-md"]');
+    expect(snippet).not.toContain("hook ");
+  });
+
+  it("defaults to claude when no target is given", () => {
     const snippet = buildAgentConfigSnippet({
       kind: "skill",
       namespace: "acme",
       name: "code-review",
       registryHost: "registry.example.com",
-      targets: [],
     });
 
     expect(snippet).toContain('targets = ["claude"]');
@@ -134,24 +157,22 @@ describe("AgentConfigSnippet target selector", () => {
     expect(pre()).toContain('targets = ["claude"]');
   });
 
-  it("toggles the snippet targets in display order", () => {
+  it("selects one harness at a time", () => {
     const { container } = render(<AgentConfigSnippet {...props} />);
     const pre = () => container.querySelector("pre")?.textContent ?? "";
 
     fireEvent.click(screen.getByRole("button", { name: "OpenAI" }));
-    expect(pre()).toContain('targets = ["claude", "codex"]');
-
-    fireEvent.click(screen.getByRole("button", { name: "Copilot" }));
-    expect(pre()).toContain('targets = ["claude", "copilot", "codex"]');
-
-    fireEvent.click(screen.getByRole("button", { name: "Claude" }));
-    expect(pre()).toContain('targets = ["copilot", "codex"]');
+    expect(pre()).toContain('targets = ["codex"]');
+    expect(pre()).toContain('hook "codex" {');
+    expect(screen.getByRole("button", { name: "OpenAI" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "Claude" }).getAttribute("aria-pressed")).toBe("false");
 
     fireEvent.click(screen.getByRole("button", { name: "Generic" }));
-    expect(pre()).toContain('targets = ["copilot", "codex", "agents-md"]');
+    expect(pre()).toContain('targets = ["agents-md"]');
+    expect(pre()).not.toContain("hook ");
   });
 
-  it("keeps at least one target selected", () => {
+  it("keeps the selected harness when it is clicked again", () => {
     const { container } = render(<AgentConfigSnippet {...props} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Claude" }));

@@ -125,7 +125,7 @@ export function AgentMetadataChips({ metadata }: AgentMetadataChipsProps) {
 // Values accepted by the CLI's opendepot.hcl targets list.
 export type SnippetTarget = "copilot" | "claude" | "codex" | "grok" | "antigravity" | "agents-md";
 
-const DEFAULT_SNIPPET_TARGETS: readonly SnippetTarget[] = ["claude"];
+const DEFAULT_SNIPPET_TARGET: SnippetTarget = "claude";
 
 function GenericTargetIcon({ size }: { size?: number }) {
   return <TuneIcon sx={{ fontSize: size }} />;
@@ -151,7 +151,7 @@ interface AgentConfigSnippetProps {
   name: string;
   registryHost: string;
   latestVersion?: string;
-  targets?: readonly SnippetTarget[];
+  target?: SnippetTarget;
 }
 
 // Escapes content for an HCL quoted string so values cannot break the block or open template interpolation.
@@ -166,40 +166,40 @@ function escapeHclString(value: string): string {
 }
 
 // Matches the opendepot.hcl block shape: skills use agent_skill, agents use agent. Snippets always emit scope = "project".
-export function buildAgentConfigSnippet({ kind, namespace, name, registryHost, latestVersion, targets }: AgentConfigSnippetProps): string {
+// A snippet covers one harness: its install block and, except for agents-md, its hook block.
+export function buildAgentConfigSnippet({ kind, namespace, name, registryHost, latestVersion, target = DEFAULT_SNIPPET_TARGET }: AgentConfigSnippetProps): string {
   const blockType = kind === "skill" ? "agent_skill" : "agent";
   const version = latestVersion ? escapeHclString(latestVersion.replace(/^v/, "")) : "";
   const versionLine = version ? `\n  version = "${version}"` : "";
   const escapedName = escapeHclString(name);
   const escapedNamespace = escapeHclString(namespace);
   const escapedRegistryHost = escapeHclString(registryHost);
-  const selected = targets?.length ? targets : DEFAULT_SNIPPET_TARGETS;
-  const orderedTargets = SNIPPET_TARGET_OPTIONS.map((option) => option.target).filter((target) => selected.includes(target));
-  const targetsList = orderedTargets.map((target) => `"${target}"`).join(", ");
+  const hookBlock = target === "agents-md" ? "" : `\nhook "${target}" {\n  assembly = "assembly.json"\n}\n`;
 
   return `opendepot {
-  targets = [${targetsList}]
+  targets = ["${target}"]
 }
 
 ${blockType} "${escapedName}" {
   source = "${escapedRegistryHost}/${escapedNamespace}/${escapedName}"${versionLine}
   scope = "project"
 }
-`;
+${hookBlock}`;
 }
 
 export function AgentConfigSnippet(props: AgentConfigSnippetProps) {
-  const [selectedTargets, setSelectedTargets] = React.useState<SnippetTarget[]>([...DEFAULT_SNIPPET_TARGETS]);
-  const snippet = buildAgentConfigSnippet({ ...props, targets: selectedTargets });
+  const [selectedTarget, setSelectedTarget] = React.useState<SnippetTarget>(DEFAULT_SNIPPET_TARGET);
+  const snippet = buildAgentConfigSnippet({ ...props, target: selectedTarget });
   return (
     <Box>
       <ToggleButtonGroup
+        exclusive
         size="small"
-        value={selectedTargets}
+        value={selectedTarget}
         aria-label="Target platforms"
-        onChange={(_event, value: SnippetTarget[]) => {
-          // Keep at least one target so the generated targets list is never empty.
-          if (value.length > 0) setSelectedTargets(value);
+        onChange={(_event, value: SnippetTarget | null) => {
+          // An exclusive toggle reports null when the selected button is clicked again. Keep the current target.
+          if (value !== null) setSelectedTarget(value);
         }}
         sx={{ mb: 1.5, flexWrap: { xs: "nowrap", sm: "wrap" }, width: { xs: "100%", sm: "auto" } }}
       >
