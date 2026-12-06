@@ -502,8 +502,13 @@ func TestRouteClaudeHookDenyWriteFailureExitsDeny(t *testing.T) {
 		t.Fatalf("exit = %d, want %d", exited, routeExitDeny)
 	}
 
-	if stderr := a.errOut.(*bytes.Buffer).String(); strings.TrimSpace(stderr) == "" {
+	stderr := a.errOut.(*bytes.Buffer).String()
+	if strings.TrimSpace(stderr) == "" {
 		t.Fatal("stderr reason is empty")
+	}
+
+	if want := "the digest is missing; pass --digest from apply"; !strings.Contains(stderr, want) {
+		t.Fatalf("stderr = %q, want original deny reason %q", stderr, want)
 	}
 }
 

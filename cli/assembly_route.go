@@ -152,6 +152,13 @@ func assemblyRouteCommand(a *app) *cobra.Command {
 					return err
 				}
 
+				var denyErr *routeDenyWriteError
+				if errors.As(err, &denyErr) {
+					fmt.Fprintf(a.errOut, "deny (%s): %s\n", denyErr.code, denyErr.reason)
+					a.exit(routeExitDeny)
+					return nil
+				}
+
 				reason := err.Error()
 				code, err = a.routeDeny(opts.format, reason, routeCodeError)
 				if err != nil {
@@ -275,6 +282,18 @@ func (a *app) runAssemblyRoute(ctx context.Context, opts routeOptions) (int, err
 	return routeExitAllow, nil
 }
 
+// routeDenyWriteError carries the deny decision when a hook format cannot write its JSON, so the caller can still
+// report the original reason on stderr.
+type routeDenyWriteError struct {
+	code   string
+	reason string
+	err    error
+}
+
+func (e *routeDenyWriteError) Error() string {
+	return e.err.Error()
+}
+
 // routeDeny writes the reason in the requested format and returns the exit code. The JSON hook formats return
 // routeExitAllow because the harness reads the deny from stdout and only acts on the JSON when the hook exits zero.
 // The text format returns routeExitDeny with the reason on stderr.
@@ -286,7 +305,7 @@ func (a *app) routeDeny(format, reason, code string) (int, error) {
 			"permissionDecision":       "deny",
 			"permissionDecisionReason": reason,
 		}); err != nil {
-			return routeExitError, err
+			return routeExitError, &routeDenyWriteError{code: code, reason: reason, err: err}
 		}
 	case routeFormatClaude:
 		enc := json.NewEncoder(a.out)
@@ -297,12 +316,12 @@ func (a *app) routeDeny(format, reason, code string) (int, error) {
 				"permissionDecisionReason": reason,
 			},
 		}); err != nil {
-			return routeExitError, err
+			return routeExitError, &routeDenyWriteError{code: code, reason: reason, err: err}
 		}
 	case routeFormatGrok, routeFormatAntigravity:
 		enc := json.NewEncoder(a.out)
 		if err := enc.Encode(map[string]string{"decision": "deny", "reason": reason}); err != nil {
-			return routeExitError, err
+			return routeExitError, &routeDenyWriteError{code: code, reason: reason, err: err}
 		}
 	default:
 		fmt.Fprintf(a.errOut, "deny (%s): %s\n", code, reason)
