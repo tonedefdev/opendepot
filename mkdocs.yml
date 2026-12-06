@@ -92,6 +92,7 @@ nav:
       - Consuming Agents and Skills:
         - Overview: guides/agents.md
         - Verify with Agent Hooks: guides/agents-hooks.md
+        - Agent Hooks by Harness: guides/hooks.md
         - OpenDepot CLI Skill: guides/opendepot-cli/SKILL.md
       - OpenDepot Workshop:
         - OpenDepot Workshop: guides/registry-explorer/index.md

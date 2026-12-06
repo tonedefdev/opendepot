@@ -1,0 +1,56 @@
+# Agent Hooks by Harness
+
+OpenDepot writes a project hook for each harness that has an assembly `hook` block. The hook runs `opendepot assembly route` before a gated tool call, and the route denies calls that the assembly does not allow. This page lists, for each harness, the hook file, its format, its event, its matcher, the handler command, and the trust step that the harness requires before the hook runs.
+
+The handler command has this shape. The `--assembly` path is relative to the directory the harness runs the hook from, and `--digest` and `--root` come from the exported assembly:
+
+```text
+opendepot assembly route --assembly <path> --digest <sha> --root <root> --format <format>
+```
+
+These facts come from the hook writers in `cli/hooks_*.go` and the Release 0.13.0 spike results. Several trust and runtime steps are still unverified, and the sections below mark each one. Agents-md has no hook block, so it has no hook section.
+
+## Copilot
+
+- **Hook file:** `.github/hooks/opendepot.json`
+- **Format:** `copilot-hook`. The route writes JSON on standard output.
+- **Event:** `preToolUse`, in camelCase, as the file stores it.
+- **Matcher:** one `preToolUse` entry for each matcher, `task` for a subagent call and `skill` for a skill invocation. Copilot has no matcher groups, so each entry carries its own matcher.
+- **Handler command:** the route command above, with `--format copilot-hook`, run from the project root.
+- **Trust:** no trust step is documented. Headless `copilot -p` project-hook behavior is unverified.
+
+## Claude Code
+
+- **Hook file:** `.claude/settings.json`
+- **Format:** `claude-hook`. A deny is written as JSON on standard output with `"permissionDecision":"deny"`.
+- **Event:** `PreToolUse`.
+- **Matcher:** `Agent|Task|Skill`.
+- **Handler command:** the route command above, with `--format claude-hook`, run from the project root.
+- **Trust:** headless `claude -p` shows no trust dialog, and repository hooks run without approval unless `--bare` is set.
+
+## Codex
+
+- **Hook file:** `.codex/hooks.json`
+- **Format:** `claude-hook`. Codex accepting this JSON shape unchanged is unverified.
+- **Event:** `PreToolUse`.
+- **Matcher:** `Agent|Skill|collaborationspawn_agent`. The `collaborationspawn_agent` tool is the delegation tool that Codex calls, and the target is at `tool_input.agent_type`.
+- **Handler command:** the route command above, with `--format claude-hook`, run from the project root.
+- **Trust:** Codex does not run a project hook until you trust it. After `opendepot apply`, run `/hooks` in Codex to review and trust the new hook. OpenDepot never writes Codex's trust store. Whether `codex exec` runs project hooks without `--dangerously-bypass-hook-trust` is unverified.
+
+## Grok Build
+
+- **Hook file:** `.grok/hooks/opendepot.json`
+- **Format:** `grok-hook`. A deny is written as JSON on standard output with `{"decision":"deny","reason":...}`.
+- **Event:** `PreToolUse`.
+- **Matcher:** `spawn_subagent|read_file`.
+- **Handler command:** the route command above, with `--format grok-hook`, run from the project root.
+- **Trust:** Grok does not load project hooks until the project is trusted. Run `/hooks-trust` in Grok, or start it with `--trust`. Trust is stored in `~/.grok/trusted_folders.toml`, which OpenDepot never writes. Whether headless `-p` runs project hooks without trust is unverified.
+
+## Antigravity CLI (agy)
+
+- **Hook file:** `.agents/hooks.json`
+- **Format:** `antigravity-hook`. A deny is written as JSON on standard output with `{"decision":"deny","reason":...}`.
+- **Event:** `PreToolUse`. The subagent tool `invoke_subagent` is matchable.
+- **Matcher:** `invoke_subagent|read_file`.
+- **Handler command:** the route command above, with `--format antigravity-hook`. The hook runs from `.agents/`, so the assembly path in the command is `../assembly.json`.
+- **Trust:** the trust model is unverified. Headless `agy -p` soft-denies and exits 0 with a stderr notice. Exit-2 behavior is unverified.

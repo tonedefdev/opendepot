@@ -189,11 +189,10 @@ func TestRoundTripAgentAssemblyExport(t *testing.T) {
 			hook:       ".codex/hooks.json",
 			format:     routeFormatClaude,
 			denyMarker: `"permissionDecision":"deny"`,
-			// The Agent and Skill payload shapes are doc-sourced and UNVERIFIED LIVE.
-			delegate:   `{"tool_name":"Agent","tool_input":{"subagent_type":"worker"}}`,
-			rogue:      `{"tool_name":"Agent","tool_input":{"subagent_type":"rogue"}}`,
-			skill:      `{"tool_name":"Skill","tool_input":{"skill":"notes"}}`,
-			rogueSkill: `{"tool_name":"Skill","tool_input":{"skill":"rogue-skill"}}`,
+			// The codex delegation payload is measured from a live codex run: tool_name collaborationspawn_agent, target
+			// at tool_input.agent_type. The codex skill payload was not measured, so only delegation is covered.
+			delegate: `{"tool_name":"collaborationspawn_agent","tool_input":{"agent_type":"worker"}}`,
+			rogue:    `{"tool_name":"collaborationspawn_agent","tool_input":{"agent_type":"rogue"}}`,
 		},
 		{
 			target:     "grok",
