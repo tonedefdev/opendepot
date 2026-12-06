@@ -149,6 +149,8 @@ func TestLiveHarnessMockHookRoute(t *testing.T) {
 				t.Fatalf("hook format %q, want %q", hook["--format"], tc.format)
 			}
 
+			// The hook's --assembly is relative to the directory the harness runs the hook from, not the project root.
+			runDir := hookWriters[tc.target].runDir
 			stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
 			a.out, a.errOut = stdout, stderr
 			state := filepath.Join(t.TempDir(), "state.json")
@@ -157,7 +159,7 @@ func TestLiveHarnessMockHookRoute(t *testing.T) {
 				stdout.Reset()
 				stderr.Reset()
 				return a.runAssemblyRoute(context.Background(), routeOptions{
-					assembly: filepath.Join(dir, hook["--assembly"]),
+					assembly: filepath.Join(dir, runDir, hook["--assembly"]),
 					digest:   hook["--digest"],
 					root:     hook["--root"],
 					state:    state,
