@@ -141,6 +141,7 @@ define SERVICE_RULES
 
 build-$(1):
 	docker build --platform $(PLATFORM) \
+		$(if $(filter ui docs,$(1)),--build-arg APK_PATCH_STAMP=$(TAG)) \
 		-t $(REGISTRY)/$(1):$(TAG) \
 		-f $($(1)_PATH)/Dockerfile \
 		$($(1)_CONTEXT)
