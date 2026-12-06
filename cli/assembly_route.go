@@ -84,7 +84,7 @@ type routeHarness struct {
 // carries the path in tool_input.target_file, and Antigravity's carries it in toolCall.args.Path.
 var routeHarnesses = map[string]routeHarness{
 	routeFormatCopilot: {
-		tool: "toolName", args: "toolArgs", caller: "agentType",
+		tool: "toolName", args: "toolArgs", caller: "agentType", callerID: "agentId",
 		delegation: map[string]string{"task": "agent_type"},
 		skill:      "skill", skillArg: "skill",
 	},
@@ -443,8 +443,8 @@ func routeToolCall(payload map[string]any, h routeHarness) (string, map[string]a
 }
 
 // routeSubagent reports whether a payload comes from a subagent whose identity the harness does not send. A harness with
-// a root conversation id treats a payload as a subagent when that root is present and the payload's conversation id
-// differs from it, or is missing.
+// a root conversation id treats a payload as a subagent when that root is missing, empty, or not a string, or when the
+// payload's conversation id differs from it. A missing root fails closed.
 func routeSubagent(payload map[string]any, h routeHarness) bool {
 	if h.rootConv == "" {
 		return false
@@ -452,7 +452,7 @@ func routeSubagent(payload map[string]any, h routeHarness) bool {
 
 	root, _ := payload[h.rootConv].(string)
 	if root == "" {
-		return false
+		return true
 	}
 
 	conv, _ := payload[h.convField].(string)
