@@ -354,7 +354,11 @@ func readRouteCall(in *bufio.Reader, format, root string) (routeCall, string) {
 
 		return routeCall{caller: caller, target: target, skill: true}, ""
 	case h.fileTool != "" && name == h.fileTool:
-		path, _ := args[h.fileArg].(string)
+		path, ok := args[h.fileArg].(string)
+		if !ok {
+			return routeCall{}, fmt.Sprintf("hook payload for %q names no file path; the route fails closed", name)
+		}
+
 		skill, ok := skillFromPath(path)
 		if !ok {
 			return routeCall{pass: true}, ""

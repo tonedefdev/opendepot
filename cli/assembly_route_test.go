@@ -102,8 +102,12 @@ func TestRouteFailsClosedOnEmptyDigestForHookFormats(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 
-	if code != routeExitDeny {
-		t.Fatalf("code = %d, want %d", code, routeExitDeny)
+	if code != routeExitAllow {
+		t.Fatalf("code = %d, want %d: JSON deny formats exit 0", code, routeExitAllow)
+	}
+
+	if out := a.out.(*bytes.Buffer).String(); !strings.Contains(out, `"permissionDecision":"deny"`) {
+		t.Fatalf("deny JSON missing from stdout: %s", out)
 	}
 
 	if !strings.Contains(a.out.(*bytes.Buffer).String(), "the digest is missing") {
@@ -280,6 +284,12 @@ func TestRouteGrokDelegationDenyJSON(t *testing.T) {
 		opts := routeOpts(t, writeAssembly(t, routeDoc()), "", "")
 		opts.format = tt.format
 		opts.root = routePlanner
+		digest, err := agentassembly.Digest(routeDoc())
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		opts.digest = digest
 		code, err := a.runAssemblyRoute(context.Background(), opts)
 		if err != nil || code != routeExitAllow {
 			t.Fatalf("stdin %s: code = %d, err = %v", tt.stdin, code, err)
@@ -698,11 +708,20 @@ func TestRouteHookPayloadDecisions(t *testing.T) {
 			wantCode: routeExitAllow,
 		},
 		{
-			name:     "antigravity read_file without a path passes through",
-			format:   routeFormatAntigravity,
-			root:     routePlanner,
-			stdin:    `{"toolCall":{"name":"read_file","args":{}}}`,
-			wantCode: routeExitAllow,
+			name:       "antigravity read_file without a path is denied",
+			format:     routeFormatAntigravity,
+			root:       routePlanner,
+			stdin:      `{"toolCall":{"name":"read_file","args":{}}}`,
+			wantCode:   routeExitAllow,
+			wantReason: []string{"fails closed"},
+		},
+		{
+			name:       "antigravity read_file with a non-string path is denied",
+			format:     routeFormatAntigravity,
+			root:       routePlanner,
+			stdin:      `{"toolCall":{"name":"read_file","args":{"Path":42}}}`,
+			wantCode:   routeExitAllow,
+			wantReason: []string{"fails closed"},
 		},
 		{
 			name:     "antigravity read_file of a non-SKILL.md file under .agents/skills passes through",
@@ -769,12 +788,18 @@ func TestRouteHookPayloadDecisions(t *testing.T) {
 			wantCode: routeExitAllow,
 		},
 		{
-			name:     "grok read_file with only a toolCall Path passes through because grok reads tool_input.target_file",
-			format:   routeFormatGrok,
-			root:     routePlanner,
-			stdin:    `{"tool_name":"read_file","toolCall":{"name":"read_file","args":{"Path":"/work/.grok/skills/secrets/SKILL.md"}}}`,
-			wantCode: routeExitAllow,
+			name:       "grok read_file with only a toolCall Path is denied because grok reads tool_input.target_file",
+			format:     routeFormatGrok,
+			root:       routePlanner,
+			stdin:      `{"tool_name":"read_file","toolCall":{"name":"read_file","args":{"Path":"/work/.grok/skills/secrets/SKILL.md"}}}`,
+			wantCode:   routeExitAllow,
+			wantReason: []string{"fails closed"},
 		},
+	}
+
+	digest, err := agentassembly.Digest(doc)
+	if err != nil {
+		t.Fatal(err)
 	}
 
 	for _, tt := range tests {
@@ -789,6 +814,7 @@ func TestRouteHookPayloadDecisions(t *testing.T) {
 			opts := routeOpts(t, writeAssembly(t, doc), "", "")
 			opts.format = tt.format
 			opts.root = tt.root
+			opts.digest = digest
 			code, err := a.runAssemblyRoute(context.Background(), opts)
 			if err != nil || code != tt.wantCode {
 				t.Fatalf("code = %d, err = %v, want code %d", code, err, tt.wantCode)
