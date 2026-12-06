@@ -791,7 +791,7 @@ func (a *app) applyProject(ctx context.Context, opts applyOptions) error {
 		return err
 	}
 
-	return os.WriteFile(a.path(lockFileName), rendered, 0o644)
+	return writeFileNoFollow(a.path(lockFileName), rendered, 0o644)
 }
 
 func blockHash(blocks []agentsBlock, source string) (string, error) {

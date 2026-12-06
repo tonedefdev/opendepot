@@ -964,3 +964,28 @@ func TestLockedUnavailableVersionRequiresUpgrade(t *testing.T) {
 		t.Fatalf("locked version after explicit fallback = %q, want 1.0.0", got)
 	}
 }
+
+func TestApplyRefusesSymlinkedLockFile(t *testing.T) {
+	isolateHome(t)
+	reg := newFakeRegistry(t)
+	publishStandard(t, reg)
+	dir := t.TempDir()
+	writeProject(t, dir, reg.host, "")
+	outside := filepath.Join(t.TempDir(), "opendepot.lock.hcl")
+	if err := os.WriteFile(outside, []byte("outside\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Symlink(outside, filepath.Join(dir, lockFileName)); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+
+	err := testApp(reg, dir).applyProject(context.Background(), applyOptions{})
+	if err == nil || !strings.Contains(err.Error(), "refusing to follow symlink") {
+		t.Fatalf("applyProject() error = %v, want symlink refusal", err)
+	}
+
+	if got := readFile(t, outside); got != "outside\n" {
+		t.Fatalf("applyProject() wrote through the symlink: %q", got)
+	}
+}
