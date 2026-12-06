@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -82,12 +83,57 @@ func routeApp(t *testing.T) *app {
 
 func routeOpts(t *testing.T, assembly, from, to string) routeOptions {
 	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
 	return routeOptions{
 		assembly: assembly,
 		from:     from,
 		to:       to,
-		state:    filepath.Join(t.TempDir(), "state", "assembly-state.json"),
+		state:    filepath.Join(home, "state", "assembly-state.json"),
 		format:   routeFormatText,
+	}
+}
+
+func TestRouteFailsClosedOnEmptyDigestForHookFormats(t *testing.T) {
+	a := routeApp(t)
+	opts := routeOpts(t, writeAssembly(t, routeDoc()), routePlanner, routeWorker)
+	opts.format = routeFormatCopilot
+	code, err := a.runAssemblyRoute(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("err = %v", err)
+	}
+
+	if code != routeExitDeny {
+		t.Fatalf("code = %d, want %d", code, routeExitDeny)
+	}
+}
+
+func TestRouteAllowsEmptyDigestForText(t *testing.T) {
+	a := routeApp(t)
+	code, err := a.runAssemblyRoute(context.Background(), routeOpts(t, writeAssembly(t, routeDoc()), routePlanner, routeWorker))
+	if err != nil || code != routeExitAllow {
+		t.Fatalf("code = %d, err = %v", code, err)
+	}
+}
+
+func TestRouteRefusesSymlinkedStateDirectory(t *testing.T) {
+	a := routeApp(t)
+	opts := routeOpts(t, writeAssembly(t, routeDoc()), routePlanner, routeWorker)
+	target := t.TempDir()
+	if err := os.MkdirAll(filepath.Dir(filepath.Dir(opts.state)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Symlink(target, filepath.Dir(opts.state)); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := a.saveRouteState(opts.state, agentassembly.RouteState{}); err == nil {
+		t.Fatal("expected symlinked state directory to be refused")
+	}
+
+	if _, statErr := os.Stat(filepath.Join(target, "assembly-state.json")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("state was written through the symlink: %v", statErr)
 	}
 }
 

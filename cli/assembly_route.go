@@ -96,7 +96,7 @@ func assemblyRouteCommand(a *app) *cobra.Command {
 	cmd.Flags().StringVar(&opts.registry, "registry", "", "registry host for --jev; defaults to the project registry")
 	cmd.Flags().StringVar(&opts.summaryFile, "summary-file", "", "file with a hand-off summary sent with --jev (first 4 KiB only)")
 	cmd.Flags().StringVar(&opts.format, "format", routeFormatText, "deny output: text (stderr), copilot-hook, or claude-hook (JSON on stdout)")
-	cmd.Flags().StringVar(&opts.digest, "digest", "", "assembly digest recorded at apply; a different digest denies with reason digest_mismatch; empty skips the check")
+	cmd.Flags().StringVar(&opts.digest, "digest", "", "assembly digest recorded at apply; a different digest denies with reason digest_mismatch; empty skips the check for text and denies for hook formats")
 
 	for _, f := range []string{"assembly", "from", "to"} {
 		_ = cmd.MarkFlagRequired(f)
@@ -124,7 +124,7 @@ func (a *app) runAssemblyRoute(ctx context.Context, opts routeOptions) (int, err
 		return routeExitError, fmt.Errorf("assembly route: parse assembly: %w", err)
 	}
 
-	if opts.digest != "" && opts.digest != m.Digest {
+	if (opts.format != routeFormatText && opts.digest == "") || (opts.digest != "" && opts.digest != m.Digest) {
 		return a.routeDeny(opts.format, "assembly.json changed after apply; re-apply to refresh the hook", agentassembly.RouteCodeDigestMismatch)
 	}
 
@@ -151,7 +151,7 @@ func (a *app) runAssemblyRoute(ctx context.Context, opts routeOptions) (int, err
 	}
 
 	if decision.LinkType == agentassembly.LinkRetry {
-		if err := saveRouteState(opts.state, state.Apply(decision)); err != nil {
+		if err := a.saveRouteState(opts.state, state.Apply(decision)); err != nil {
 			return routeExitError, err
 		}
 	}
@@ -333,10 +333,18 @@ func loadRouteState(path string) (agentassembly.RouteState, error) {
 }
 
 // saveRouteState writes the retry counters, creating the parent directory when needed.
-func saveRouteState(path string, state agentassembly.RouteState) error {
+func (a *app) saveRouteState(path string, state agentassembly.RouteState) error {
 	raw, err := json.MarshalIndent(state, "", "  ")
 	if err != nil {
 		return fmt.Errorf("assembly route: encode state: %w", err)
+	}
+
+	if err := a.ensureNoSymlinks(path); err != nil {
+		return fmt.Errorf("assembly route: state path: %w", err)
+	}
+
+	if err := a.ensureNoSymlinks(filepath.Dir(path)); err != nil {
+		return fmt.Errorf("assembly route: state directory: %w", err)
 	}
 
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
