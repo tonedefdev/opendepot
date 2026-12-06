@@ -152,9 +152,12 @@ func assemblyRouteCommand(a *app) *cobra.Command {
 					return err
 				}
 
-				code, err = a.routeDeny(opts.format, err.Error(), routeCodeError)
+				reason := err.Error()
+				code, err = a.routeDeny(opts.format, reason, routeCodeError)
 				if err != nil {
-					return err
+					fmt.Fprintf(a.errOut, "deny (%s): %s\n", routeCodeError, reason)
+					a.exit(routeExitDeny)
+					return nil
 				}
 			}
 

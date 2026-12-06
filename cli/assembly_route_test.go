@@ -479,6 +479,34 @@ func TestRouteCommandExitCodes(t *testing.T) {
 	}
 }
 
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) {
+	return 0, errors.New("write failed")
+}
+
+func TestRouteClaudeHookDenyWriteFailureExitsDeny(t *testing.T) {
+	a := routeApp(t)
+	a.out = failingWriter{}
+	exited := -1
+	a.exit = func(code int) { exited = code }
+	cmd := assemblyRouteCommand(a)
+	cmd.SetOut(a.out)
+	cmd.SetErr(a.errOut)
+	cmd.SetArgs([]string{"--assembly", writeAssembly(t, routeDoc()), "--state", filepath.Join(t.TempDir(), "s.json"), "--format", routeFormatClaude})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("hook returned %v, want exit %d", err, routeExitDeny)
+	}
+
+	if exited != routeExitDeny {
+		t.Fatalf("exit = %d, want %d", exited, routeExitDeny)
+	}
+
+	if stderr := a.errOut.(*bytes.Buffer).String(); strings.TrimSpace(stderr) == "" {
+		t.Fatal("stderr reason is empty")
+	}
+}
+
 func TestRouteCommandRequiresFlags(t *testing.T) {
 	a := routeApp(t)
 	cmd := assemblyRouteCommand(a)
