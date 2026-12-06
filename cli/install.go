@@ -471,8 +471,9 @@ func (a *app) stage(ctx context.Context, regs *registries, tmp string, e entry, 
 	return staged, nil
 }
 
-// installEntry writes one staged entry to a non-AGENTS.md target.
-func (a *app) installEntry(s *stagedEntry, t installTarget) error {
+// installEntry writes one staged entry to a non-AGENTS.md target. An existing target whose content differs from the
+// hash apply last recorded is refused unless force is set.
+func (a *app) installEntry(s *stagedEntry, t installTarget, locked string, force bool) error {
 	if err := a.ensureNoSymlinks(t.path); err != nil {
 		return err
 	}
@@ -486,6 +487,12 @@ func (a *app) installEntry(s *stagedEntry, t installTarget) error {
 
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
+		}
+
+		if err == nil {
+			if err := refuseLocalEdit(t.path, hash, locked, force); err != nil {
+				return err
+			}
 		}
 
 		if err := os.RemoveAll(dst); err != nil {
@@ -509,7 +516,22 @@ func (a *app) installEntry(s *stagedEntry, t installTarget) error {
 		return err
 	}
 
+	if err == nil {
+		if err := refuseLocalEdit(t.path, hash, locked, force); err != nil {
+			return err
+		}
+	}
+
 	return copyFile(s.bodyPath(), dst, 0o644)
+}
+
+// refuseLocalEdit refuses to overwrite an installed target whose hash differs from the hash apply last recorded.
+func refuseLocalEdit(path, cur, locked string, force bool) error {
+	if cur == locked || force {
+		return nil
+	}
+
+	return fmt.Errorf("%s was edited locally and would be overwritten; re-run with --force to overwrite it", path)
 }
 
 // installedHash returns the hash recorded for an installed target.
@@ -675,6 +697,7 @@ func (a *app) applyProject(ctx context.Context, opts applyOptions) error {
 			continue
 		}
 
+		le, locked := prev.find(s.source)
 		for _, t := range s.targets {
 			if t.label == targetAgentsMD {
 				continue
@@ -692,7 +715,7 @@ func (a *app) applyProject(ctx context.Context, opts applyOptions) error {
 				}
 			}
 
-			if err := a.installEntry(s, t); err != nil {
+			if err := a.installEntry(s, t, lockedInstalledHash(le, locked, t.label), opts.force); err != nil {
 				return fmt.Errorf("%s: install to %s: %w", s.source, t.path, err)
 			}
 		}

@@ -581,6 +581,23 @@ func TestLoadRouteStateRejectsOversizedFile(t *testing.T) {
 	}
 }
 
+func TestLoadRouteStateRefusesSymlinkedFile(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target.json")
+	if err := os.WriteFile(target, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	link := filepath.Join(dir, "state.json")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := loadRouteState(link); err == nil {
+		t.Fatal("expected a symlinked state file to be refused")
+	}
+}
+
 func TestRouteJevTimeoutIsAtMostThreeSeconds(t *testing.T) {
 	if routeJevTimeout > 3*time.Second {
 		t.Fatalf("jev timeout %v must be at most 3s", routeJevTimeout)

@@ -50,7 +50,7 @@ func TestInstallEntryRefusesSymlinkedParent(t *testing.T) {
 
 	a := &app{dir: project}
 	target := installTarget{path: ".github/skills/review"}
-	if err := a.installEntry(&stagedEntry{}, target); err == nil {
+	if err := a.installEntry(&stagedEntry{}, target, "", false); err == nil {
 		t.Fatal("installEntry() succeeded through a symlinked parent, want error")
 	}
 
@@ -93,7 +93,7 @@ func TestInstallEntryRefusesSymlinkedHomeInstallRoot(t *testing.T) {
 
 	a := &app{dir: t.TempDir()}
 	target := installTarget{path: filepath.Join(home, ".copilot", "skills", "review")}
-	if err := a.installEntry(&stagedEntry{}, target); err == nil {
+	if err := a.installEntry(&stagedEntry{}, target, "", false); err == nil {
 		t.Fatal("installEntry() succeeded through a symlinked home install root, want error")
 	}
 

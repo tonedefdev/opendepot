@@ -71,7 +71,7 @@ func assemblyRouteCommand(a *app) *cobra.Command {
 	var opts routeOptions
 	cmd := &cobra.Command{
 		Use:   "route",
-		Short: "Check a hand-off between assembly nodes; exit 0 allows, 2 denies, 1 is an error",
+		Short: "Check a hand-off between assembly nodes; text exits 2 to deny, hook formats print JSON and exit 0; 1 is an error",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			code, err := a.runAssemblyRoute(cmd.Context(), opts)
@@ -305,14 +305,25 @@ func readRouteSummary(path string) (string, error) {
 	return string(buf), nil
 }
 
-// loadRouteState reads the retry counters. A missing file means no retries have been recorded.
+// loadRouteState reads the retry counters. A missing file means no retries have been recorded. The path must not be a
+// symlink, and the read stops one byte past the limit so an oversized file is refused without being read whole.
 func loadRouteState(path string) (agentassembly.RouteState, error) {
 	state := agentassembly.RouteState{}
-	raw, err := os.ReadFile(path)
+	if err := refuseSymlinkedPath(path); err != nil {
+		return nil, fmt.Errorf("assembly route: state path: %w", err)
+	}
+
+	f, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return state, nil
 	}
 
+	if err != nil {
+		return nil, fmt.Errorf("assembly route: read state: %w", err)
+	}
+
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, maxRouteStateBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("assembly route: read state: %w", err)
 	}
