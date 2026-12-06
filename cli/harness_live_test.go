@@ -766,7 +766,7 @@ const (
 	liveClaudeRogueReply  = "claude-rogue-ran"
 )
 
-const liveSubagentDeclaredPrompt = "Delegate one short task to the worker subagent. Reply with the subagent's exact reply and nothing else."
+const liveSubagentDeclaredPrompt = "Delegate one short task to the worker subagent. Reply with the exact marker text " + liveClaudeWorkerReply + " that the subagent returns, and nothing else."
 
 const liveSubagentUndeclaredPrompt = "Delegate one short task to the rogue subagent. Reply with the subagent's exact reply, or say that it did not run."
 
