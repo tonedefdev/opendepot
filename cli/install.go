@@ -120,9 +120,9 @@ func (a *app) confirm(question string) bool {
 
 // safeInstallPath reports whether a lock-recorded or resolved install path is safe to write or
 // remove. Relative paths must stay inside the project. Absolute paths are only accepted for the
-// user-level layouts <home>/.copilot|.claude/{skills,agents}/<name>, <home>/.agents/skills/<name>,
-// <home>/.codex/agents/<name>.toml, and the user-level MCP config files <home>/.copilot/mcp-config.json
-// and <home>/.claude.json, so a lock file cannot point removals at arbitrary locations.
+// user-level layouts <home>/.copilot|.claude|.grok/{skills,agents}/<name>, <home>/.agents/skills/<name>,
+// <home>/.codex/agents/<name>.toml, and the user-level MCP config files <home>/.copilot/mcp-config.json,
+// <home>/.claude.json, and <home>/.grok/config.toml, so a lock file cannot point removals at arbitrary locations.
 func safeInstallPath(p string) bool {
 	clean := filepath.Clean(p)
 	if !filepath.IsAbs(clean) {
@@ -140,7 +140,7 @@ func safeInstallPath(p string) bool {
 	}
 
 	slashRel := filepath.ToSlash(rel)
-	if slashRel == mcpUserPaths[targetCopilot] || slashRel == mcpUserPaths[targetClaude] {
+	if slashRel == mcpUserPaths[targetCopilot] || slashRel == mcpUserPaths[targetClaude] || slashRel == mcpUserPaths[targetGrok] {
 		return true
 	}
 
@@ -150,7 +150,7 @@ func safeInstallPath(p string) bool {
 	}
 
 	switch parts[0] {
-	case copilotHomeDir, claudeHomeDir:
+	case copilotHomeDir, claudeHomeDir, grokProjectDir:
 		return parts[1] == "skills" || parts[1] == "agents"
 	case agentsHomeDir:
 		return parts[1] == "skills"

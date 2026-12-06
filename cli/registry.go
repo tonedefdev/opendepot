@@ -28,8 +28,8 @@ const (
 	codexHomeDir   = ".codex"
 	agentsHomeDir  = ".agents"
 
-	// grokProjectDir is the project folder that holds Grok Build agents, skills, and MCP config. Grok has no user-level
-	// layout.
+	// grokProjectDir is the Grok Build folder that holds agents, skills, and MCP config at the project root and, for
+	// scope = "user", under the home directory.
 	grokProjectDir = ".grok"
 
 	maxArchiveBytes  = 256 << 20

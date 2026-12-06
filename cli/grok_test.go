@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -48,7 +49,7 @@ func TestGrokAgentTargetRejectsTOMLFormat(t *testing.T) {
 	}
 }
 
-func TestGrokMCPDestinationIsProjectConfigOnly(t *testing.T) {
+func TestGrokMCPDestinationIsConfigTOML(t *testing.T) {
 	target, err := validMCPTarget(targetGrok)
 	if err != nil {
 		t.Fatalf("validMCPTarget(grok) error = %v", err)
@@ -62,11 +63,6 @@ func TestGrokMCPDestinationIsProjectConfigOnly(t *testing.T) {
 		t.Fatalf("grok MCP path %q is rejected by safeInstallPath", target.path)
 	}
 
-	_, err = newMCPEntry(mcpBlock{Name: "acme/docs", Version: "1.0.0", Scope: scopeUser, Destinations: []string{targetGrok}}, "registry.example.com")
-	if err == nil || !strings.Contains(err.Error(), "no user-level layout") {
-		t.Fatalf("newMCPEntry(grok, user) error = %v, want a user-level layout error", err)
-	}
-
 	e, err := newMCPEntry(mcpBlock{Name: "acme/docs", Version: "1.0.0", Scope: scopeProject, Destinations: []string{targetGrok}}, "registry.example.com")
 	if err != nil {
 		t.Fatalf("newMCPEntry(grok, project) error = %v", err)
@@ -75,6 +71,29 @@ func TestGrokMCPDestinationIsProjectConfigOnly(t *testing.T) {
 	got, err := (&project{}).installTargets(e)
 	if err != nil || len(got) != 1 || got[0].path != filepath.Join(grokProjectDir, "config.toml") {
 		t.Fatalf("installTargets(grok mcp) = %+v, %v, want .grok/config.toml", got, err)
+	}
+}
+
+func TestGrokUserMCPResolvesToSpikeLayout(t *testing.T) {
+	isolateHome(t)
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	e, err := newMCPEntry(mcpBlock{Name: "acme/docs", Version: "1.0.0", Scope: scopeUser, Destinations: []string{targetGrok}}, "registry.example.com")
+	if err != nil {
+		t.Fatalf("newMCPEntry(grok, user) error = %v", err)
+	}
+
+	want := filepath.Join(home, ".grok", "config.toml")
+	got, err := (&project{}).installTargets(e)
+	if err != nil || len(got) != 1 || got[0].path != want {
+		t.Fatalf("installTargets(grok user mcp) = %+v, %v, want %q", got, err, want)
+	}
+
+	if !safeInstallPath(want) {
+		t.Fatalf("grok user MCP path %q is rejected by safeInstallPath", want)
 	}
 }
 

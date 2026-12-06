@@ -447,7 +447,7 @@ func newMCPEntry(b mcpBlock, host string) (entry, error) {
 
 		if b.Scope == scopeUser {
 			if _, ok := mcpUserPaths[target.label]; !ok {
-				return entry{}, fmt.Errorf(`destination %q has no user-level layout; scope = "user" supports only copilot and claude`, t)
+				return entry{}, fmt.Errorf(`destination %q has no user-level layout; scope = "user" supports only copilot, claude, and grok`, t)
 			}
 		}
 
