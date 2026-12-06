@@ -31,8 +31,8 @@ func TestApplyWritesGrokHookAtProjectPath(t *testing.T) {
 		}
 	}
 
-	if !strings.Contains(out.String(), "/hooks-trust") {
-		t.Fatalf("apply output is missing the trust step:\n%s", out.String())
+	if !strings.Contains(out.String(), grokHookNotice) {
+		t.Fatalf("apply output is missing the trust notice %q:\n%s", grokHookNotice, out.String())
 	}
 }
 
