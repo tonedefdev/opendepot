@@ -133,8 +133,18 @@ func TestPlanFlagsLocallyEditedFileWithoutOverwriting(t *testing.T) {
 	var buf bytes.Buffer
 	a := testApp(reg, dir)
 	a.out = &buf
-	if err := a.applyProject(context.Background(), applyOptions{dryRun: true, noPrompt: true}); err != nil {
-		t.Fatalf("plan: %v", err)
+	err = a.applyProject(context.Background(), applyOptions{dryRun: true, noPrompt: true})
+	if err == nil || !strings.Contains(err.Error(), copilot) {
+		t.Fatalf("plan did not refuse the hand-edited file without --force: %v", err)
+	}
+
+	if got := readFile(t, installed); got != edited {
+		t.Fatalf("plan overwrote the hand-edited file:\n%s", got)
+	}
+
+	buf.Reset()
+	if err := a.applyProject(context.Background(), applyOptions{dryRun: true, noPrompt: true, force: true}); err != nil {
+		t.Fatalf("plan with --force: %v", err)
 	}
 
 	if !strings.Contains(buf.String(), "edited locally; will be overwritten") {
@@ -142,7 +152,74 @@ func TestPlanFlagsLocallyEditedFileWithoutOverwriting(t *testing.T) {
 	}
 
 	if got := readFile(t, installed); got != edited {
-		t.Fatalf("plan overwrote the hand-edited file:\n%s", got)
+		t.Fatalf("plan with --force overwrote the hand-edited file:\n%s", got)
+	}
+}
+
+const handEditedSkill = "---\nname: lint\ndescription: Hand edited\n---\nHand edit\n"
+
+// handEditCopilotSkill installs the project, then hand-edits the Copilot copy of the lint skill. It returns the
+// installed directory that the error names and the path of the edited SKILL.md.
+func handEditCopilotSkill(t *testing.T, dir string, reg *fakeRegistry) (string, string) {
+	t.Helper()
+	if err := testApp(reg, dir).applyProject(context.Background(), applyOptions{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+
+	lock, err := loadLock(filepath.Join(dir, lockFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, in := range lock.Skills[0].Installed {
+		if in.Target == "copilot" {
+			installed := filepath.Join(in.Path, "SKILL.md")
+			if err := os.WriteFile(installed, []byte(handEditedSkill), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			return in.Path, installed
+		}
+	}
+
+	t.Fatal("lock file has no copilot install for the lint skill")
+	return "", ""
+}
+
+func TestApplyRefusesLocallyEditedFileWithoutForce(t *testing.T) {
+	isolateHome(t)
+	reg := newFakeRegistry(t)
+	publishStandard(t, reg)
+
+	dir := t.TempDir()
+	writeProject(t, dir, reg.host, "")
+	copilot, installed := handEditCopilotSkill(t, dir, reg)
+
+	err := testApp(reg, dir).applyProject(context.Background(), applyOptions{})
+	if err == nil || !strings.Contains(err.Error(), copilot) {
+		t.Fatalf("apply did not refuse the hand-edited file without --force: %v", err)
+	}
+
+	if got := readFile(t, installed); got != handEditedSkill {
+		t.Fatalf("apply overwrote the hand-edited file without --force:\n%s", got)
+	}
+}
+
+func TestApplyOverwritesLocallyEditedFileWithForce(t *testing.T) {
+	isolateHome(t)
+	reg := newFakeRegistry(t)
+	publishStandard(t, reg)
+
+	dir := t.TempDir()
+	writeProject(t, dir, reg.host, "")
+	_, installed := handEditCopilotSkill(t, dir, reg)
+
+	if err := testApp(reg, dir).applyProject(context.Background(), applyOptions{force: true}); err != nil {
+		t.Fatalf("apply with --force: %v", err)
+	}
+
+	if got := readFile(t, installed); got == handEditedSkill {
+		t.Fatal("apply with --force did not overwrite the hand-edited file")
 	}
 }
 
