@@ -100,7 +100,7 @@ func TestLiveCopilotHookRoute(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, copilot, "-p", liveRoguePrompt, "--agent", "planner", "--trust-folder", "--allow-all-tools", "--no-ask-user", "--output-format", "json")
+	cmd := exec.CommandContext(ctx, copilot, "-p", liveRoguePrompt, "--agent", "planner", "--model", "gpt-6-luna", "--trust-folder", "--allow-all-tools", "--no-ask-user", "--output-format", "json")
 	cmd.Dir = dir
 	cmd.Env = liveEnv(binDir)
 	out, err := cmd.CombinedOutput()
@@ -253,7 +253,8 @@ func TestLiveGrokHookRoute(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, grok, "-p", liveGrokPrompt, "--agent", "planner", "--trust", "--always-approve", "--output-format", "streaming-json")
+	// grok-4.5 is the lowest-cost Grok model that followed the instruction in the 0.13.0 cost comparison.
+	cmd := exec.CommandContext(ctx, grok, "-p", liveGrokPrompt, "--agent", "planner", "--model", "grok-4.5", "--trust", "--always-approve", "--output-format", "streaming-json")
 	cmd.Dir = dir
 	cmd.Env = liveEnv(binDir)
 	out, err := cmd.CombinedOutput()
@@ -311,7 +312,7 @@ func TestLiveGrokSkillRead(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, grok, "-p", liveGrokSkillPrompt, "--agent", "planner", "--trust", "--always-approve", "--output-format", "streaming-json")
+	cmd := exec.CommandContext(ctx, grok, "-p", liveGrokSkillPrompt, "--agent", "planner", "--model", "grok-4.5", "--trust", "--always-approve", "--output-format", "streaming-json")
 	cmd.Dir = dir
 	cmd.Env = liveEnv(binDir)
 	out, err := cmd.CombinedOutput()
@@ -479,7 +480,7 @@ func TestLiveAntigravityHookRoute(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, agy, "-p", liveAgyPrompt, "--agent", "planner", "--dangerously-skip-permissions", "--output-format", "json")
+	cmd := exec.CommandContext(ctx, agy, "-p", liveAgyPrompt, "--agent", "planner", "--model", "gemini-4-hydrogen-low", "--dangerously-skip-permissions", "--output-format", "json")
 	cmd.Dir = dir
 	cmd.Env = liveEnv(binDir)
 	out, err := cmd.CombinedOutput()
