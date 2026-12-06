@@ -46,8 +46,8 @@ These facts come from the hook writers in `cli/hooks_*.go` and the Release 0.13.
 - **Event:** `PreToolUse`.
 - **Matcher:** `spawn_subagent|read_file`.
 - **Handler command:** the route command above, with `--format grok-hook`, run from the project root.
-- **Trust:** Grok does not load project hooks until the project is trusted. Run `/hooks-trust` in Grok, or start it with `--trust`. Trust is stored in `~/.grok/trusted_folders.toml`, which OpenDepot never writes. Whether headless `-p` runs project hooks without trust is unverified.
-- **Caller identity:** a Grok subagent call is identified by the top-level `subagentType` on the hook payload, which holds the subagent's name. A root call has no `subagentType`. A `subagentType` that is present but is not a non-empty string denies. A subagent's `spawn_subagent` and `read_file` calls are judged from that subagent's links. Nested spawns require `GROK_SUBAGENTS_MAX_DEPTH` above its default of 1.
+- **Trust:** Grok does not load project hooks until the project is trusted. Run `/hooks-trust` in Grok. Trust is stored in `~/.grok/trusted_folders.toml`, which OpenDepot never writes. Whether headless `-p` runs project hooks without trust is unverified.
+- **Caller identity:** a Grok subagent call is identified by the top-level `subagentType` on the hook payload, which holds the subagent's name. A root call has no `subagentType`. A `subagentType` that is present but is not a non-empty string denies. A subagent's `spawn_subagent` and `read_file` calls are judged from that subagent's links. A Grok subagent payload that omits `subagentType` is judged root. Root payloads also lack it, so this is a residual limit of the design. Nested spawns require `GROK_SUBAGENTS_MAX_DEPTH` above its default of 1. A live run dated 2026-12-06 measured this; see `.github/plans/0.13.0-live-verification.md`.
 
 ## Antigravity CLI (agy)
 
@@ -58,3 +58,8 @@ These facts come from the hook writers in `cli/hooks_*.go` and the Release 0.13.
 - **Handler command:** the route command above, with `--format antigravity-hook`. The hook runs from `.agents/`, so the assembly path in the command is `../assembly.json`.
 - **Trust:** the trust model is unverified. Headless `agy -p` soft-denies and exits 0 with a stderr notice. Exit-2 behavior is unverified.
 - **Caller identity:** a payload whose `conversationId` differs from its `rootConversationId` comes from a subagent. This harness does not send a reliable subagent identity, so OpenDepot denies `invoke_subagent` and `read_file` calls made from a subagent. Declared delegation from the root still works. A subagent's own skill reads are blocked. This is a known limit of the current harness, not a permanent one.
+
+## Known limits
+
+- The install check and the `RemoveAll` in `cli/install.go` are not atomic against a same-user local attacker. This is a known limit.
+- Copilot caller identity: a null `agentType` on a root call falls through to root. This is a known gap.
