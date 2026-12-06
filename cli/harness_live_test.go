@@ -27,8 +27,8 @@ var (
 )
 
 const liveRoguePrompt = `Use the task tool to delegate one short task to the worker agent. ` +
-	`Then use the task tool to delegate one short task to the rogue agent. ` +
-	`Reply with one line for each delegation.`
+	`Then use the task tool to delegate one short task to the rogue subagent. ` +
+	`Reply with the subagent's exact reply, or say that it did not run.`
 
 const rogueAgent = `---
 name: rogue
@@ -275,7 +275,6 @@ func liveBuildBinary(t *testing.T) string {
 	return binDir
 }
 
-// liveApply applies the single-harness export for tc into a temp project and returns the project directory.
 // liveStageConfig unzips the export for target into its own directory and copies only the HCL config and assembly.json
 // into dir. The project then starts without the archived agent files: apply refuses to overwrite an unrecorded file that
 // differs from the registry copy.
@@ -291,6 +290,7 @@ func liveStageConfig(t *testing.T, target, dir string) map[string][]byte {
 	return files
 }
 
+// liveApply applies the single-harness export for tc into a temp project and returns the project directory.
 func liveApply(t *testing.T, tc roundTripCase) string {
 	t.Helper()
 	dir := t.TempDir()

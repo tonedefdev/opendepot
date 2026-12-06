@@ -191,7 +191,7 @@ test-e2e:
 	  $(MAKE) -C services/$$svc test-e2e || exit 1; \
 	done
 
-## Run the CLI harness mock tier and the live copilot harness run (local login required; not run in CI)
+## Run the liveharness tests selected by -run Live (local logins required; not run in CI). This includes the mock tier TestLiveHarnessMockHookRoute and the live copilot run TestLiveCopilotHookRoute.
 .PHONY: test-live-harness
 test-live-harness:
 	go test -tags liveharness ./cli/ -run Live -count=1 -v
