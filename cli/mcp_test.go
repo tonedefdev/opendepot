@@ -391,6 +391,56 @@ func TestMCPUserScopeWritesHomeConfigsIdempotently(t *testing.T) {
 	}
 }
 
+func TestMCPApplyRefusesSymlinkedProjectConfig(t *testing.T) {
+	reg := newFakeRegistry(t)
+	publishMCP(t, reg, "1.0.0", testMCPDescriptor)
+
+	dir := t.TempDir()
+	writeMCPProject(t, dir, reg.host, archivedToolBlock)
+	outside := filepath.Join(t.TempDir(), "mcp.json")
+	if err := os.WriteFile(outside, []byte("outside\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Symlink(outside, filepath.Join(dir, ".mcp.json")); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+
+	if err := testApp(reg, dir).applyProject(context.Background(), applyOptions{}); err == nil {
+		t.Fatal("apply succeeded through a symlinked MCP config, want error")
+	}
+
+	if got := readFile(t, outside); got != "outside\n" {
+		t.Fatalf("MCP config was written through the symlink: %q", got)
+	}
+}
+
+func TestMCPApplyRefusesSymlinkedUserConfig(t *testing.T) {
+	isolateHome(t)
+	home := os.Getenv("HOME")
+	reg := newFakeRegistry(t)
+	publishMCP(t, reg, "1.0.0", testMCPDescriptor)
+
+	dir := t.TempDir()
+	writeMCPProject(t, dir, reg.host, userMCPBlock)
+	outside := filepath.Join(t.TempDir(), "claude.json")
+	if err := os.WriteFile(outside, []byte("outside\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Symlink(outside, filepath.Join(home, ".claude.json")); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+
+	if err := testApp(reg, dir).applyProject(context.Background(), applyOptions{}); err == nil {
+		t.Fatal("apply succeeded through a symlinked user MCP config, want error")
+	}
+
+	if got := readFile(t, outside); got != "outside\n" {
+		t.Fatalf("user MCP config was written through the symlink: %q", got)
+	}
+}
+
 func TestMCPApplyRejectsTraversalInDescriptor(t *testing.T) {
 	isolateHome(t)
 	reg := newFakeRegistry(t)

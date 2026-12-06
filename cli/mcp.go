@@ -327,7 +327,7 @@ func (a *app) installMCP(staged []*stagedEntry, prev *lockFile) error {
 			return err
 		}
 
-		if err := os.WriteFile(a.path(rel), out, 0o644); err != nil {
+		if err := writeFileNoFollow(a.path(rel), out, 0o644); err != nil {
 			return err
 		}
 	}
