@@ -53,7 +53,10 @@ const (
 )
 
 // recordLive records the outcome of t when it ends and rewrites the generated results table in the evidence file.
-// The table is rewritten after every test, so the last write holds the whole run.
+// The table is rewritten after every test, so the last write holds the whole run. A row for the same test name replaces
+// the earlier row, so a repeated run in one process (go test -count) does not duplicate rows. A failed evidence write
+// fails the test. The FAIL reason is generic because t.Cleanup cannot read the failure text; the first failure is in
+// the go test -v output.
 func recordLive(t *testing.T, harness, tier string) {
 	t.Helper()
 	t.Cleanup(func() {
@@ -65,6 +68,7 @@ func recordLive(t *testing.T, harness, tier string) {
 			rec.status, rec.reason = "FAIL", "test failed; the first failure is in the go test -v output"
 		}
 
+		liveRecords = slices.DeleteFunc(liveRecords, func(r liveRecord) bool { return r.test == rec.test })
 		liveRecords = append(liveRecords, rec)
 		if err := writeLiveRecords(); err != nil {
 			t.Errorf("record %s: %v", t.Name(), err)
