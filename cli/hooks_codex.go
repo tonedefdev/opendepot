@@ -3,9 +3,9 @@ package main
 // codexHookPath is the project hook file that Codex reads hooks from.
 const codexHookPath = ".codex/hooks.json"
 
-// codexHookMatcher matches the subagent tool and the skill tool. UNVERIFIED LIVE: the tool names are not confirmed by
-// a live Codex run.
-const codexHookMatcher = "Agent|Skill"
+// codexHookMatcher matches the subagent tool and the skill tool. Live Codex 0.174.0 names the delegation tool
+// collaborationspawn_agent, with the target at tool_input.agent_type.
+const codexHookMatcher = "Agent|Skill|collaborationspawn_agent"
 
 // codexHookNotice is printed after the hook is written. Codex does not run a project hook until it is trusted, and
 // OpenDepot never writes Codex's trust store.

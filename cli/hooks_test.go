@@ -42,6 +42,17 @@ func TestMergeMatcherHooksKeepsForeignAndIsIdempotent(t *testing.T) {
 	}
 }
 
+func TestCodexHookMatcherIncludesDelegationTool(t *testing.T) {
+	out, err := mergeMatcherHooks(codexHookPath, codexHookMatcher, nil, []string{"opendepot assembly route --root a --format claude"})
+	if err != nil {
+		t.Fatalf("merge: %v", err)
+	}
+
+	if want := `"matcher": "Agent|Skill|collaborationspawn_agent"`; !strings.Contains(string(out), want) {
+		t.Fatalf("codex hook file missing %q:\n%s", want, out)
+	}
+}
+
 func TestMergeCopilotHooksReplacesOwnedEntries(t *testing.T) {
 	existing := `{"version":1,"hooks":{"preToolUse":[{"type":"command","bash":"echo hi"},{"type":"command","matcher":"task","bash":"opendepot assembly route --assembly old.json"}]}}`
 	command := "opendepot assembly route --assembly assembly.json --digest " + testHookDigest + " --root a --format copilot"
