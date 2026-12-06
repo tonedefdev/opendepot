@@ -126,7 +126,7 @@ func TestRouteRefusesSymlinkedStateDirectory(t *testing.T) {
 	}
 
 	if err := os.Symlink(target, filepath.Dir(opts.state)); err != nil {
-		t.Fatal(err)
+		t.Skipf("symlinks unsupported: %v", err)
 	}
 
 	if err := saveRouteState(opts.state, agentassembly.RouteState{}); err == nil {
@@ -150,7 +150,7 @@ func TestRouteRefusesSymlinkedStateFile(t *testing.T) {
 	}
 
 	if err := os.Symlink(target, opts.state); err != nil {
-		t.Fatal(err)
+		t.Skipf("symlinks unsupported: %v", err)
 	}
 
 	if err := saveRouteState(opts.state, agentassembly.RouteState{}); err == nil {
@@ -623,7 +623,7 @@ func TestLoadRouteStateRefusesSymlinkedFile(t *testing.T) {
 
 	link := filepath.Join(dir, "state.json")
 	if err := os.Symlink(target, link); err != nil {
-		t.Fatal(err)
+		t.Skipf("symlinks unsupported: %v", err)
 	}
 
 	if _, err := loadRouteState(link); err == nil {
