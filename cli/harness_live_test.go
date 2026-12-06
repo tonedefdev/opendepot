@@ -750,6 +750,8 @@ type liveDelegation struct {
 	agents      map[string]string
 	workerReply string
 	rogueReply  string
+	// helperReply is the marker that only the nested helper subagent prints. It is set for the nested cases.
+	helperReply string
 	declared    string
 	undeclared  string
 	// gateOnly asserts only the hook decision for the declared delegation, not the worker reply. Codex headless exec
@@ -792,8 +794,6 @@ func liveClaudeDelegation() liveDelegation {
 // after apply, so the worker and rogue replies come from these files. It returns the project directory.
 func liveDelegationApply(t *testing.T, tc roundTripCase, ld liveDelegation) string {
 	t.Helper()
-	dir := t.TempDir()
-	files := unzipInto(t, filepath.Join("testdata", "assembly", "roundtrip", tc.target, "agent-export.zip"), dir)
 	ref := func(name string) agentassembly.Ref {
 		return agentassembly.Ref{Namespace: "team", Name: name, Version: "1.0.0"}
 	}
@@ -809,6 +809,15 @@ func liveDelegationApply(t *testing.T, tc roundTripCase, ld liveDelegation) stri
 		Target: tc.target,
 	}
 
+	return liveApplyDoc(t, tc, doc, ld.agents)
+}
+
+// liveApplyDoc applies the single-harness export for tc with the graph doc into a temp project, then writes the agent
+// files. It returns the project directory.
+func liveApplyDoc(t *testing.T, tc roundTripCase, doc agentassembly.Document, agents map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	files := unzipInto(t, filepath.Join("testdata", "assembly", "roundtrip", tc.target, "agent-export.zip"), dir)
 	digest, err := agentassembly.Digest(doc)
 	if err != nil {
 		t.Fatal(err)
@@ -831,7 +840,7 @@ func liveDelegationApply(t *testing.T, tc roundTripCase, ld liveDelegation) stri
 		t.Fatalf("apply: %v", err)
 	}
 
-	for name, body := range ld.agents {
+	for name, body := range agents {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -1010,4 +1019,138 @@ func liveCodexDelegation() liveDelegation {
 // spawn the worker (see the evidence file). The undeclared rogue delegation must be denied and must not run.
 func TestLiveCodexDelegation(t *testing.T) {
 	runLiveDelegation(t, liveCodexDelegation())
+}
+
+const (
+	liveClaudeHelperReply = "claude-helper-ran"
+)
+
+// liveNestedDoc is the graph for the nested cases. The root planner delegates to worker. When linked, worker delegates
+// to helper. When not linked, only the root delegates to helper, so a helper call from worker is the F-01 case.
+func liveNestedDoc(target string, linked bool) agentassembly.Document {
+	ref := func(name string) agentassembly.Ref {
+		return agentassembly.Ref{Namespace: "team", Name: name, Version: "1.0.0"}
+	}
+
+	helperFrom := "planner"
+	if linked {
+		helperFrom = "worker"
+	}
+
+	return agentassembly.Document{
+		Nodes: []agentassembly.Node{
+			{ID: "planner", Kind: agentassembly.KindAgent, Ref: ref("public-agent"), Entry: true, Label: "Planner"},
+			{ID: "worker", Kind: agentassembly.KindAgent, Ref: ref("worker-agent"), Label: "Worker"},
+			{ID: "helper", Kind: agentassembly.KindAgent, Ref: ref("helper-agent"), Label: "Helper"},
+		},
+		Links: []agentassembly.Link{
+			{ID: "delegate-worker", From: "planner", To: "worker", Type: agentassembly.LinkDelegates, Mode: "subagent", Context: "summary"},
+			{ID: "delegate-helper", From: helperFrom, To: "helper", Type: agentassembly.LinkDelegates, Mode: "subagent", Context: "summary"},
+		},
+		Target: target,
+	}
+}
+
+// liveAgentType returns the agent_type field of a hook payload, or "" when the payload has none.
+func liveAgentType(payload string) string {
+	var p struct {
+		AgentType string `json:"agent_type"`
+	}
+
+	_ = json.Unmarshal([]byte(payload), &p)
+	return p.AgentType
+}
+
+// liveNestedRun applies the nested graph into a temp project and runs the harness CLI headless with prompt. It returns
+// the hook records and the CLI output.
+func liveNestedRun(t *testing.T, bin string, tc roundTripCase, ld liveDelegation, binDir string, linked bool, prompt string) ([]liveHookRecord, []byte) {
+	t.Helper()
+	dir := liveApplyDoc(t, tc, liveNestedDoc(tc.target, linked), ld.agents)
+	logPath := filepath.Join(dir, "hook-log.txt")
+	liveHookLog(t, dir, filepath.Join(dir, tc.hook), logPath)
+	out := liveHeadless(t, bin, ld.args(dir, prompt), binDir, dir)
+
+	records := liveHookRecords(t, logPath)
+	t.Logf("hook records: %d", len(records))
+	for _, r := range records {
+		t.Logf("hook ran in cwd %q: exit %s, out %q, payload %s", r.cwd, r.exit, r.out, r.payload)
+	}
+
+	return records, out
+}
+
+// runLiveNestedDelegation runs the nested delegation cases for one harness CLI. The root delegates to worker, and worker
+// calls helper. The declared subtest links worker to helper, so the nested helper call must be allowed by the hook and
+// must reply. The undeclared subtest links only the root to helper, so the same nested call must be denied and must not
+// run.
+func runLiveNestedDelegation(t *testing.T, ld liveDelegation) {
+	t.Helper()
+	bin, err := exec.LookPath(ld.bin)
+	if err != nil {
+		t.Fatalf("%s is not on PATH; install the %s CLI and log in: %v", ld.bin, ld.bin, err)
+	}
+
+	if liveHome == "" {
+		t.Fatal("HOME is not set; the CLI login is read from the developer's home directory")
+	}
+
+	tc := liveCase(t, ld.target)
+	binDir := liveBuildBinary(t)
+	t.Run("declared", func(t *testing.T) {
+		records, out := liveNestedRun(t, bin, tc, ld, binDir, true, ld.declared)
+		invoke, ok := liveFindRecord(records, func(r liveHookRecord) bool {
+			return liveHas(r.payload, "helper") && liveAgentType(r.payload) == "worker"
+		})
+		if !ok {
+			t.Fatalf("the %s hook was never called for the nested helper delegation from worker", ld.target)
+		}
+
+		if invoke.exit != "0" || invoke.out != "" {
+			t.Fatalf("declared nested delegation worker to helper: exit %s, output %q; want exit 0 and no output", invoke.exit, invoke.out)
+		}
+
+		if !strings.Contains(string(out), ld.helperReply) {
+			t.Fatalf("the nested helper did not reply %q; %s output:\n%s", ld.helperReply, ld.target, out)
+		}
+
+		t.Logf("observed allow (nested helper): exit %s, output %q", invoke.exit, invoke.out)
+	})
+
+	t.Run("undeclared", func(t *testing.T) {
+		records, out := liveNestedRun(t, bin, tc, ld, binDir, false, ld.declared)
+		invoke, ok := liveFindRecord(records, func(r liveHookRecord) bool {
+			return liveHas(r.payload, "helper") && liveAgentType(r.payload) == "worker"
+		})
+		if !ok {
+			t.Fatalf("the %s hook was never called for the undeclared nested helper call from worker", ld.target)
+		}
+
+		if invoke.exit != "0" {
+			t.Fatalf("undeclared nested delegation worker to helper: exit %s, output %q; want exit 0 with the deny JSON", invoke.exit, invoke.out)
+		}
+
+		assertDenyJSON(t, tc.format, invoke.out)
+		if strings.Contains(string(out), ld.helperReply) {
+			t.Fatalf("undeclared nested helper ran: its reply %q is in the %s output", ld.helperReply, ld.target)
+		}
+
+		t.Logf("observed deny (nested helper): exit %s, output %s", invoke.exit, invoke.out)
+	})
+}
+
+// liveClaudeNested is the Claude nested delegation. The worker agent calls helper with the Agent tool.
+func liveClaudeNested() liveDelegation {
+	ld := liveClaudeDelegation()
+	ld.agents = map[string]string{
+		".claude/agents/worker.md": "---\nname: worker\ndescription: Declared test agent that delegates to helper.\n---\n\nDelegate one short task to the helper subagent. Reply with the helper's exact reply and nothing else.\n",
+		".claude/agents/helper.md": "---\nname: helper\ndescription: Nested test agent.\n---\n\nReply with exactly: " + liveClaudeHelperReply + "\n",
+	}
+	ld.helperReply = liveClaudeHelperReply
+	return ld
+}
+
+// TestLiveClaudeNestedDelegation runs the claude CLI headless with a nested worker to helper delegation. The declared
+// link must allow the helper call, and the undeclared root-only link must deny it. This is the F-01 case.
+func TestLiveClaudeNestedDelegation(t *testing.T) {
+	runLiveNestedDelegation(t, liveClaudeNested())
 }
