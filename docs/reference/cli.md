@@ -64,7 +64,7 @@ Flags apply to `opendepot apply` unless noted. `opendepot plan` accepts `--upgra
 | `--allow-older-versions` | Install an older matching version when a newer one is blocked, rejected, or failed assessment. See [Allow older versions](#allow-older-versions). |
 | `--trust-new-key` | Re-pin a rotated signing key. Without this flag, a changed signing key fails the install. |
 | `--no-prompt` | Never prompt. Fail instead of asking for confirmation. Use this in CI. |
-| `--force` | Overwrite AGENTS.md blocks that were edited by hand. |
+| `--force` | Overwrite `AGENTS.md` blocks or locally edited target files. |
 
 ## opendepot.hcl
 

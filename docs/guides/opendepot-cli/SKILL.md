@@ -46,11 +46,11 @@ If no approved item fits the task, say so in your reply and continue with your o
 - Never edit an installed skill or agent file. Installed files are owned by the lock file. Make changes in the source repository and publish a new version.
 - Run `opendepot verify` before you finish a task that touched installed items, and after any step that might have changed them.
 - Run `opendepot plan` before `opendepot apply` so you can read what will change.
-- Do not pass `--force`, `--trust-new-key`, or `--allow-yanked` without explicit approval from a person. `--force` overwrites `AGENTS.md` blocks that were edited by hand, `--trust-new-key` accepts a rotated signing key, and `--allow-yanked` installs a yanked version.
+- Do not pass `--force`, `--trust-new-key`, or `--allow-yanked` without explicit approval from a person. `--force` overwrites `AGENTS.md` blocks or locally edited target files, `--trust-new-key` accepts a rotated signing key, and `--allow-yanked` installs a yanked version.
 - Use `--no-prompt` in automation. The command then fails instead of asking a question.
 - Run the CLI from the project root. The lock file is read from the current directory.
 - If `verify` fails because an installed skill or agent changed, run `opendepot apply` with no flags to restore it from the lock file, then run `opendepot verify` again. Do not restore the file by hand.
-- If `apply` refuses because an AGENTS.md block was edited by hand, stop and report it. Do not pass `--force` yourself.
+- If `apply` refuses because an AGENTS.md block or a locally edited target file was edited by hand, stop and report it. Do not pass `--force` yourself, and do not force it without the user.
 - Do not edit `opendepot.lock.hcl` by hand.
 - Get new skills and agents only from a registry through this CLI. Do not copy them from GitHub, a web page, or another project, even when they look useful.
 - Do not pass `--allow-older-versions` without approval from a person. It installs an older version after the newest one was blocked, rejected, or failed assessment.
@@ -82,7 +82,7 @@ If no approved item fits the task, say so in your reply and continue with your o
 | `--allow-older-versions` | Install an older matching version when the newest one is blocked, rejected, or failed assessment. |
 | `--trust-new-key` | Re-pin a rotated signing key. |
 | `--no-prompt` | Never prompt. Fail instead. |
-| `--force` | Overwrite `AGENTS.md` blocks that were edited by hand. `apply` only. |
+| `--force` | Overwrite `AGENTS.md` blocks or locally edited target files. `apply` only. |
 
 `plan` accepts the same flags except `--no-prompt`.
 
