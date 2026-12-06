@@ -234,6 +234,14 @@ func TestRoundTripAgentAssemblyExport(t *testing.T) {
 			files := unzipInto(t, filepath.Join("testdata", "assembly", "roundtrip", tc.target, "agent-export.zip"), dir)
 			hclBefore := readFile(t, filepath.Join(dir, configFileName))
 
+			// The archive carries the agent files without an install record. Apply refuses to overwrite an unrecorded
+			// file that differs from the registry copy, so the project starts without them.
+			for _, p := range []string{tc.planner, tc.worker} {
+				if err := os.Remove(filepath.Join(dir, p)); err != nil && !os.IsNotExist(err) {
+					t.Fatal(err)
+				}
+			}
+
 			reg := newFakeRegistry(t)
 			publishRoundTrip(t, reg, files, tc)
 			a := testApp(reg, dir)
