@@ -911,7 +911,7 @@ func TestAgentAssemblyDiagnosticsPath(t *testing.T) {
 func TestAgentAssemblyReadme(t *testing.T) {
 	readme := agentAssemblyReadme("sha256:abc", agentassembly.TargetClaude)
 
-	for _, want := range []string{"sha256:abc", "Target: claude", "opendepot assembly route", ".claude/settings.json", "--format claude-hook", "verified with the real model (Step 16b) and payload replay (Step 16a) (delegation; skill not verified)"} {
+	for _, want := range []string{"sha256:abc", "Target: claude", "opendepot assembly route", ".claude/settings.json", "--format claude-hook", "verified with the real model (Step 16b) and payload replay (Step 16a) (delegation and skill)"} {
 		if !strings.Contains(readme, want) {
 			t.Fatalf("README missing %q", want)
 		}
@@ -932,8 +932,8 @@ func TestAgentAssemblyReadmeHookPerTarget(t *testing.T) {
 		label  string
 		trust  string
 	}{
-		{agentassembly.TargetCopilot, ".github/hooks/opendepot.json", "copilot-hook", "verified with the real model (Step 16b) and payload replay (Step 16a) (delegation; skill not verified)", "Trust prompt behavior for the Copilot hook is unverified; check the Copilot CLI if it asks."},
-		{agentassembly.TargetClaude, ".claude/settings.json", "claude-hook", "verified with the real model (Step 16b) and payload replay (Step 16a) (delegation; skill not verified)", "Trust prompt behavior for the Claude Code hook is unverified; check Claude Code if it asks."},
+		{agentassembly.TargetCopilot, ".github/hooks/opendepot.json", "copilot-hook", "verified with the real model (Step 16b) and payload replay (Step 16a) (delegation; skill not verified)", "Headless runs need --trust-folder for the repo hooks to load. Interactive trust prompts are not checked; check the Copilot CLI if it asks."},
+		{agentassembly.TargetClaude, ".claude/settings.json", "claude-hook", "verified with the real model (Step 16b) and payload replay (Step 16a) (delegation and skill)", "Trust prompt behavior for the Claude Code hook is unverified; check Claude Code if it asks."},
 		{agentassembly.TargetCodex, ".codex/hooks.json", "claude-hook", "payload replay (Step 16a) PASS; live gate (16b) PASS; worker spawn not observed", "Run /hooks in Codex to review and trust the hook before it runs."},
 		{agentassembly.TargetGrok, ".grok/hooks/opendepot.json", "grok-hook", "verified with the real model (Step 16b) and payload replay (Step 16a) (delegation and skill)", "Run /hooks-trust in Grok to trust the hook before it runs."},
 		{agentassembly.TargetAntigravity, ".agents/hooks.json", "antigravity-hook", "verified with the real model (Step 16b) and payload replay (Step 16a) (delegation and skill)", "Trust prompt behavior for the Antigravity hook is unverified; check Antigravity if it asks."},

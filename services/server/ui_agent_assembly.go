@@ -384,7 +384,7 @@ var agentAssemblyHooks = map[string]agentAssemblyHook{
 }`,
 		payload: "The route reads the delegation target from agent_type and the skill from skill.",
 		deny:    `{"permissionDecision": "deny", "permissionDecisionReason": "..."}`,
-		trust:   "Trust prompt behavior for the Copilot hook is unverified; check the Copilot CLI if it asks.",
+		trust:   "Headless runs need --trust-folder for the repo hooks to load. Interactive trust prompts are not checked; check the Copilot CLI if it asks.",
 		label:   "verified with the real model (Step 16b) and payload replay (Step 16a) (delegation; skill not verified)",
 	},
 	agentassembly.TargetClaude: {
@@ -403,7 +403,7 @@ var agentAssemblyHooks = map[string]agentAssemblyHook{
 		payload: "The route reads the delegation target from tool_input.subagent_type.",
 		deny:    `{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "..."}}`,
 		trust:   "Trust prompt behavior for the Claude Code hook is unverified; check Claude Code if it asks.",
-		label:   "verified with the real model (Step 16b) and payload replay (Step 16a) (delegation; skill not verified)",
+		label:   "verified with the real model (Step 16b) and payload replay (Step 16a) (delegation and skill)",
 	},
 	agentassembly.TargetCodex: {
 		path:   ".codex/hooks.json",
