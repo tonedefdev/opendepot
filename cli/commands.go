@@ -83,7 +83,7 @@ func newRootCommand(in io.Reader, out, errOut io.Writer) *cobra.Command {
 	applyCmd.Flags().BoolVar(&opts.allowOlderVersions, "allow-older-versions", false, "install an older matching version when a newer one is blocked, rejected, or failed assessment")
 	applyCmd.Flags().BoolVar(&opts.trustNewKey, "trust-new-key", false, "re-pin a rotated signing key")
 	applyCmd.Flags().BoolVar(&opts.noPrompt, "no-prompt", false, "never prompt; fail instead")
-	applyCmd.Flags().BoolVar(&opts.force, "force", false, "overwrite AGENTS.md blocks that were edited by hand")
+	applyCmd.Flags().BoolVar(&opts.force, "force", false, "overwrite AGENTS.md blocks or locally edited target files")
 	root.AddCommand(applyCmd)
 
 	var planOpts applyOptions
