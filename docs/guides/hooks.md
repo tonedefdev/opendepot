@@ -27,6 +27,7 @@ These facts come from the hook writers in `cli/hooks_*.go` and the Release 0.13.
 - **Matcher:** `Agent|Task|Skill`. Live verification confirmed the `Agent` matcher for delegation. The `Skill` matcher is NOT VERIFIED live.
 - **Handler command:** the route command above, with `--format claude-hook`, run from the project root.
 - **Trust:** headless `claude -p` shows no trust dialog, and repository hooks run without approval unless `--bare` is set.
+- **Caller identity:** the caller is the `agent_type` on the hook payload. A payload with neither `agent_id` nor `agent_type` is the root call. A payload with an `agent_id` and no usable `agent_type` denies, so a subagent call with no identity never passes as the root. A nested call is judged from the subagent that makes it, so a hand-off from `worker` to `helper` needs a `delegates` link from `worker`. The live nested run (Amendment 5) confirms the allow and the deny for Claude.
 
 ## Codex
 
@@ -36,6 +37,7 @@ These facts come from the hook writers in `cli/hooks_*.go` and the Release 0.13.
 - **Matcher:** `Agent|Skill|collaborationspawn_agent`. The `collaborationspawn_agent` tool is the delegation tool that Codex calls, and the target is at `tool_input.agent_type`. Live verification confirmed the gate for `collaborationspawn_agent`. The worker spawn is not observed in headless `codex exec`, which is a limitation, not a failure. No Codex skill read is claimed.
 - **Handler command:** the route command above, with `--format claude-hook`, run from the project root.
 - **Trust:** Codex does not run a project hook until you trust it. After `opendepot apply`, run `/hooks` in Codex to review and trust the new hook. OpenDepot never writes Codex's trust store. Whether `codex exec` runs project hooks without `--dangerously-bypass-hook-trust` is unverified.
+- **Caller identity:** the caller is the `agent_type` on the hook payload. A payload with neither `agent_id` nor `agent_type` is the root call. A payload with an `agent_id` and no usable `agent_type` denies. A nested spawn is judged from the subagent that makes it, so the link must start from that subagent. The nested Codex spawn is not proven by a live run: headless `codex exec` did not produce an allowed nested spawn, and the nested case is covered by the unit tests.
 
 ## Grok Build
 
