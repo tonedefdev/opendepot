@@ -102,7 +102,7 @@ func newRootCommand(in io.Reader, out, errOut io.Writer) *cobra.Command {
 	planCmd.Flags().BoolVar(&planOpts.allowYanked, "allow-yanked", false, "allow yanked versions")
 	planCmd.Flags().BoolVar(&planOpts.allowOlderVersions, "allow-older-versions", false, "install an older matching version when a newer one is blocked, rejected, or failed assessment")
 	planCmd.Flags().BoolVar(&planOpts.trustNewKey, "trust-new-key", false, "plan a re-pin of a rotated signing key")
-	planCmd.Flags().BoolVar(&planOpts.force, "force", false, "plan overwriting AGENTS.md blocks that were edited by hand")
+	planCmd.Flags().BoolVar(&planOpts.force, "force", false, "plan overwriting AGENTS.md blocks or locally edited target files")
 	root.AddCommand(planCmd)
 
 	var listOpts listOptions
