@@ -215,7 +215,7 @@ A `hook` block takes no `scope`. Hooks are project-only, and each harness has on
 Some harnesses ask you to approve a new project hook before it runs. `apply` prints the step when one applies:
 
 - `codex`: run `/hooks` in Codex to review and trust the new hook.
-- `grok`: run `/hooks-trust` in Grok, or start Grok with `--trust`.
+- `grok`: run `/hooks-trust` in Grok.
 - `antigravity`: no approval step. A headless run of the Antigravity CLI ran the hook without a trust prompt.
 
 ### Agent Assembly export
