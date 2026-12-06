@@ -15,7 +15,7 @@ These facts come from the hook writers in `cli/hooks_*.go` and the Release 0.13.
 - **Hook file:** `.github/hooks/opendepot.json`
 - **Format:** `copilot-hook`. The route writes JSON on standard output.
 - **Event:** `preToolUse`, in camelCase, as the file stores it.
-- **Matcher:** one `preToolUse` entry for each matcher, `task` for a subagent call and `skill` for a skill invocation. Copilot has no matcher groups, so each entry carries its own matcher.
+- **Matcher:** one `preToolUse` entry for each matcher, `task` for a subagent call and `skill` for a skill invocation. Copilot has no matcher groups, so each entry carries its own matcher. Live verification confirmed the `task` matcher. The `skill` matcher is NOT VERIFIED live.
 - **Handler command:** the route command above, with `--format copilot-hook`, run from the project root.
 - **Trust:** no trust step is documented. Headless `copilot -p` project-hook behavior is unverified.
 
@@ -24,7 +24,7 @@ These facts come from the hook writers in `cli/hooks_*.go` and the Release 0.13.
 - **Hook file:** `.claude/settings.json`
 - **Format:** `claude-hook`. A deny is written as JSON on standard output with `"permissionDecision":"deny"`.
 - **Event:** `PreToolUse`.
-- **Matcher:** `Agent|Task|Skill`.
+- **Matcher:** `Agent|Task|Skill`. Live verification confirmed the `Agent` matcher for delegation. The `Skill` matcher is NOT VERIFIED live.
 - **Handler command:** the route command above, with `--format claude-hook`, run from the project root.
 - **Trust:** headless `claude -p` shows no trust dialog, and repository hooks run without approval unless `--bare` is set.
 
@@ -33,7 +33,7 @@ These facts come from the hook writers in `cli/hooks_*.go` and the Release 0.13.
 - **Hook file:** `.codex/hooks.json`
 - **Format:** `claude-hook`. Codex accepting this JSON shape unchanged is unverified.
 - **Event:** `PreToolUse`.
-- **Matcher:** `Agent|Skill|collaborationspawn_agent`. The `collaborationspawn_agent` tool is the delegation tool that Codex calls, and the target is at `tool_input.agent_type`.
+- **Matcher:** `Agent|Skill|collaborationspawn_agent`. The `collaborationspawn_agent` tool is the delegation tool that Codex calls, and the target is at `tool_input.agent_type`. Live verification confirmed the gate for `collaborationspawn_agent`. The worker spawn is not observed in headless `codex exec`, which is a limitation, not a failure. No Codex skill read is claimed.
 - **Handler command:** the route command above, with `--format claude-hook`, run from the project root.
 - **Trust:** Codex does not run a project hook until you trust it. After `opendepot apply`, run `/hooks` in Codex to review and trust the new hook. OpenDepot never writes Codex's trust store. Whether `codex exec` runs project hooks without `--dangerously-bypass-hook-trust` is unverified.
 
