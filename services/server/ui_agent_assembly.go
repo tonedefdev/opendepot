@@ -384,7 +384,7 @@ var agentAssemblyHooks = map[string]agentAssemblyHook{
 }`,
 		payload: "The route reads the delegation target from agent_type and the skill from skill.",
 		deny:    `{"permissionDecision": "deny", "permissionDecisionReason": "..."}`,
-		trust:   "Trust the hook in Copilot if it asks before the first run.",
+		trust:   "Trust prompt behavior for the Copilot hook is unverified; check the Copilot CLI if it asks.",
 		label:   "verified live (delegation; skill not verified)",
 	},
 	agentassembly.TargetClaude: {
@@ -402,7 +402,7 @@ var agentAssemblyHooks = map[string]agentAssemblyHook{
 }`,
 		payload: "The route reads the delegation target from tool_input.subagent_type.",
 		deny:    `{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "..."}}`,
-		trust:   "Review and approve the hook in Claude Code if it asks before the first run.",
+		trust:   "Trust prompt behavior for the Claude Code hook is unverified; check Claude Code if it asks.",
 		label:   "verified live (delegation; skill not verified)",
 	},
 	agentassembly.TargetCodex: {
@@ -456,7 +456,7 @@ var agentAssemblyHooks = map[string]agentAssemblyHook{
 }`,
 		payload: "The route reads the delegation target from toolCall.args.TypeName and the skill file from toolCall.args.Path. Antigravity runs the hook from the .agents directory, so the command passes --assembly ../assembly.json, relative to that directory.",
 		deny:    `{"decision": "deny", "reason": "..."}`,
-		trust:   "Trust the hook in Antigravity if it asks before the first run.",
+		trust:   "Trust prompt behavior for the Antigravity hook is unverified; check Antigravity if it asks.",
 		label:   "verified live (delegation and skill)",
 	},
 }
@@ -501,17 +501,32 @@ func agentAssemblyHookSection(digest, target string) string {
 	return fmt.Sprintf(`
 ## Hook
 
-Copy the hook file to %s in your repository. The file contains:
+Apply writes these entries into %s in your repository and merges them with any hook entries already in that file. It
+does not replace the file. The file contains:
 
 ~~~json
 %s
 ~~~
 
-The hook runs this command, with the root agent ID in place of <root>:
+The hook runs this command. Apply substitutes the root agent ID for the <root> placeholder when it writes the hook
+file, so <root> is only a placeholder in this README:
 
 ~~~sh
 %s
 ~~~
+
+The route arguments are:
+
+- --assembly: the path to the assembly.json that apply wrote.
+- --digest: the digest recorded at apply. Hook formats require it and deny when it is empty.
+- --root: the root agent ID, the caller when a hook payload has no agent identity.
+- --format: the hook format for the harness.
+
+The exit codes are:
+
+- 0: the call is allowed. For the JSON hook formats, a deny is also exit 0 and is printed as JSON on stdout.
+- 2: the call is denied, for the text format only. The reason is printed to stderr.
+- 1: the check did not run because of an error. This is not a deny.
 
 %s
 
@@ -524,7 +539,7 @@ stdout and exits 0, and the subagent does not start:
 %s
 ~~~
 
-Trust: %s OpenDepot never writes a trust store, so the trust step is yours.
+%s OpenDepot never writes a trust store, so the trust step is yours.
 
 Verification: %s
 `, hook.path, fmt.Sprintf(hook.json, command), command, hook.payload, hook.deny, hook.trust, hook.label)

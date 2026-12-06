@@ -930,12 +930,13 @@ func TestAgentAssemblyReadmeHookPerTarget(t *testing.T) {
 		path   string
 		format string
 		label  string
+		trust  string
 	}{
-		{agentassembly.TargetCopilot, ".github/hooks/opendepot.json", "copilot-hook", "verified live (delegation; skill not verified)"},
-		{agentassembly.TargetClaude, ".claude/settings.json", "claude-hook", "verified live (delegation; skill not verified)"},
-		{agentassembly.TargetCodex, ".codex/hooks.json", "claude-hook", "verified live for the gate (delegation deny and allow); worker spawn not observed"},
-		{agentassembly.TargetGrok, ".grok/hooks/opendepot.json", "grok-hook", "verified live (delegation and skill)"},
-		{agentassembly.TargetAntigravity, ".agents/hooks.json", "antigravity-hook", "verified live (delegation and skill)"},
+		{agentassembly.TargetCopilot, ".github/hooks/opendepot.json", "copilot-hook", "verified live (delegation; skill not verified)", "Trust prompt behavior for the Copilot hook is unverified; check the Copilot CLI if it asks."},
+		{agentassembly.TargetClaude, ".claude/settings.json", "claude-hook", "verified live (delegation; skill not verified)", "Trust prompt behavior for the Claude Code hook is unverified; check Claude Code if it asks."},
+		{agentassembly.TargetCodex, ".codex/hooks.json", "claude-hook", "verified live for the gate (delegation deny and allow); worker spawn not observed", "Run /hooks in Codex to review and trust the hook before it runs."},
+		{agentassembly.TargetGrok, ".grok/hooks/opendepot.json", "grok-hook", "verified live (delegation and skill)", "Run /hooks-trust in Grok to trust the hook before it runs."},
+		{agentassembly.TargetAntigravity, ".agents/hooks.json", "antigravity-hook", "verified live (delegation and skill)", "Trust prompt behavior for the Antigravity hook is unverified; check Antigravity if it asks."},
 	}
 
 	for _, tt := range tests {
@@ -944,15 +945,28 @@ func TestAgentAssemblyReadmeHookPerTarget(t *testing.T) {
 
 			for _, want := range []string{
 				"## Hook",
+				"merges them with any hook entries already in that file. It",
+				"does not replace the file.",
+				"Apply substitutes the root agent ID for the <root> placeholder",
 				tt.path,
 				"--digest sha256:abc --root <root> --format " + tt.format,
+				"- --digest: the digest recorded at apply. Hook formats require it and deny when it is empty.",
+				"- 2: the call is denied, for the text format only.",
+				"- 1: the check did not run because of an error. This is not a deny.",
 				"Declared:",
 				"Undeclared:",
 				"OpenDepot never writes a trust store",
+				tt.trust,
 				"Verification: " + tt.label,
 			} {
 				if !strings.Contains(readme, want) {
 					t.Fatalf("README missing %q", want)
+				}
+			}
+
+			for _, unwanted := range []string{"Copy the hook file", "if it asks before the first run"} {
+				if strings.Contains(readme, unwanted) {
+					t.Fatalf("README must not contain %q", unwanted)
 				}
 			}
 		})
