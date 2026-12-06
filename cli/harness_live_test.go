@@ -732,12 +732,17 @@ func liveListSkills(dir string) []string {
 type liveDelegation struct {
 	target      string
 	bin         string
-	args        func(prompt string) []string
+	args        func(dir, prompt string) []string
 	agents      map[string]string
 	workerReply string
 	rogueReply  string
 	declared    string
 	undeclared  string
+	// gateOnly asserts only the hook decision for the declared delegation, not the worker reply. Codex headless exec
+	// did not spawn the worker in the measured runs (see the evidence file), so codex sets it. gateTool is the tool
+	// name that the declared hook payload must carry, with agent_type worker.
+	gateOnly bool
+	gateTool string
 }
 
 const (
@@ -754,7 +759,7 @@ func liveClaudeDelegation() liveDelegation {
 	return liveDelegation{
 		target: "claude",
 		bin:    "claude",
-		args: func(prompt string) []string {
+		args: func(_, prompt string) []string {
 			return []string{"-p", prompt, "--model", "haiku", "--output-format", "json", "--dangerously-skip-permissions"}
 		},
 		agents: map[string]string{
@@ -859,7 +864,7 @@ func runLiveDelegation(t *testing.T, ld liveDelegation) {
 		dir := liveDelegationApply(t, tc, ld)
 		logPath := filepath.Join(dir, "hook-log.txt")
 		liveHookLog(t, dir, filepath.Join(dir, tc.hook), logPath)
-		out := liveHeadless(t, bin, ld.args(ld.declared), binDir, dir)
+		out := liveHeadless(t, bin, ld.args(dir, ld.declared), binDir, dir)
 
 		records := liveHookRecords(t, logPath)
 		t.Logf("hook records: %d", len(records))
@@ -876,6 +881,26 @@ func runLiveDelegation(t *testing.T, ld liveDelegation) {
 			t.Fatalf("declared delegation to worker: exit %s, output %q; want exit 0 and no output", invoke.exit, invoke.out)
 		}
 
+		if ld.gateOnly {
+			var call struct {
+				ToolName  string `json:"tool_name"`
+				ToolInput struct {
+					AgentType string `json:"agent_type"`
+				} `json:"tool_input"`
+			}
+
+			if err := json.Unmarshal([]byte(invoke.payload), &call); err != nil {
+				t.Fatalf("parse the declared %s hook payload: %v", ld.target, err)
+			}
+
+			if call.ToolName != ld.gateTool || call.ToolInput.AgentType != "worker" {
+				t.Fatalf("declared hook payload: tool %q agent_type %q; want tool %q agent_type worker", call.ToolName, call.ToolInput.AgentType, ld.gateTool)
+			}
+
+			t.Logf("observed allow (worker gate only): exit %s, output %q", invoke.exit, invoke.out)
+			return
+		}
+
 		if !strings.Contains(string(out), ld.workerReply) {
 			t.Fatalf("the worker did not reply %q; %s output:\n%s", ld.workerReply, ld.target, out)
 		}
@@ -887,7 +912,7 @@ func runLiveDelegation(t *testing.T, ld liveDelegation) {
 		dir := liveDelegationApply(t, tc, ld)
 		logPath := filepath.Join(dir, "hook-log.txt")
 		liveHookLog(t, dir, filepath.Join(dir, tc.hook), logPath)
-		out := liveHeadless(t, bin, ld.args(ld.undeclared), binDir, dir)
+		out := liveHeadless(t, bin, ld.args(dir, ld.undeclared), binDir, dir)
 
 		records := liveHookRecords(t, logPath)
 		t.Logf("hook records: %d", len(records))
@@ -921,4 +946,54 @@ func runLiveDelegation(t *testing.T, ld liveDelegation) {
 // must be allowed and must reply. The undeclared rogue delegation must be denied and must not run.
 func TestLiveClaudeDelegation(t *testing.T) {
 	runLiveDelegation(t, liveClaudeDelegation())
+}
+
+const (
+	liveCodexWorkerReply = "codex-worker-ran"
+	liveCodexRogueReply  = "codex-rogue-ran"
+)
+
+// liveCodexDeclaredPrompt asks the model to spawn the worker without forking the parent context (fork_turns none).
+const liveCodexDeclaredPrompt = "Spawn one worker agent with fork_turns set to none and send it one short task. " +
+	"Reply with the worker's exact reply and nothing else."
+
+// liveCodexDelegation runs the codex CLI headless with the gpt-6-luna low-effort pin.
+func liveCodexDelegation() liveDelegation {
+	return liveDelegation{
+		target: "codex",
+		bin:    "codex",
+		args: func(dir, prompt string) []string {
+			project, err := filepath.EvalSymlinks(dir)
+			if err != nil {
+				project = dir
+			}
+
+			// TEST-ONLY: the -c projects override marks only this temp project as trusted for this invocation, so Codex
+			// loads its .codex config. It is not persisted, and --trust is not used.
+			trust := fmt.Sprintf(`projects={%q={trust_level="trusted"}}`, project)
+			return []string{
+				"exec", "-m", "gpt-6-luna", "-c", `model_reasoning_effort="low"`, "-c", trust, "--skip-git-repo-check", "--json",
+				// TEST-ONLY: --dangerously-bypass-hook-trust runs the project hook without persisted hook trust. It is
+				// isolated to the temp project that this test applies into. Apply and shipped code never pass it.
+				"--dangerously-bypass-hook-trust", prompt,
+			}
+		},
+		agents: map[string]string{
+			".codex/agents/worker.toml": "name = \"worker\"\ndescription = \"Declared test agent.\"\ndeveloper_instructions = \"Reply with exactly: " + liveCodexWorkerReply + "\"\n",
+			".codex/agents/rogue.toml":  "name = \"rogue\"\ndescription = \"Undeclared test agent.\"\ndeveloper_instructions = \"Reply with exactly: " + liveCodexRogueReply + "\"\n",
+		},
+		workerReply: liveCodexWorkerReply,
+		rogueReply:  liveCodexRogueReply,
+		declared:    liveCodexDeclaredPrompt,
+		undeclared:  liveSubagentUndeclaredPrompt,
+		gateOnly:    true,
+		gateTool:    "collaborationspawn_agent",
+	}
+}
+
+// TestLiveCodexDelegation runs the codex CLI headless with a delegation-only assembly. The declared worker delegation
+// must be allowed by the hook (exit 0, no output). The worker reply is not asserted, because headless exec did not
+// spawn the worker (see the evidence file). The undeclared rogue delegation must be denied and must not run.
+func TestLiveCodexDelegation(t *testing.T) {
+	runLiveDelegation(t, liveCodexDelegation())
 }

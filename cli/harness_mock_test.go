@@ -14,7 +14,10 @@ import (
 )
 
 // harnessRouteCases are the five hook harnesses. Each payload is a tool call in the shape that the harness sends to
-// its hook, as assembly_route.go reads it. The Claude and Codex payloads are UNVERIFIED LIVE.
+// its hook, as assembly_route.go reads it. The Codex delegation payload is measured from a live codex run: tool_name
+// collaborationspawn_agent, target at tool_input.agent_type. The Claude delegation payload is measured from a live
+// claude run: tool_name Agent, target at tool_input.subagent_type. The Task form is kept for the spec format. Skill
+// payloads for Claude and Codex are not measured live.
 var harnessRouteCases = []roundTripCase{
 	{
 		target:     "copilot",
@@ -44,8 +47,8 @@ var harnessRouteCases = []roundTripCase{
 		worker:     ".codex/agents/worker.toml",
 		hook:       ".codex/hooks.json",
 		format:     routeFormatClaude,
-		delegate:   `{"tool_name":"Agent","tool_input":{"subagent_type":"worker"}}`,
-		rogue:      `{"tool_name":"Agent","tool_input":{"subagent_type":"rogue"}}`,
+		delegate:   `{"tool_name":"collaborationspawn_agent","tool_input":{"agent_type":"worker"}}`,
+		rogue:      `{"tool_name":"collaborationspawn_agent","tool_input":{"agent_type":"rogue"}}`,
 		skill:      `{"tool_name":"Skill","tool_input":{"skill":"notes"}}`,
 		rogueSkill: `{"tool_name":"Skill","tool_input":{"skill":"rogue-skill"}}`,
 	},
