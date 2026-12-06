@@ -22,6 +22,7 @@ type roundTripCase struct {
 	worker     string
 	installed  []string
 	hook       string
+	hookDir    string
 	format     string
 	denyMarker string
 	delegate   string
@@ -211,6 +212,7 @@ func TestRoundTripAgentAssemblyExport(t *testing.T) {
 			worker:     ".agents/agents/worker.md",
 			installed:  []string{".agents/agents/planner.md", ".agents/agents/worker.md"},
 			hook:       ".agents/hooks.json",
+			hookDir:    ".agents",
 			format:     routeFormatAntigravity,
 			denyMarker: `"decision":"deny"`,
 			delegate:   `{"toolCall":{"name":"invoke_subagent","args":{"TypeName":"worker"}}}`,
@@ -274,6 +276,8 @@ func TestRoundTripAgentAssemblyExport(t *testing.T) {
 				t.Fatalf("hook format %q, want %q", hook["--format"], tc.format)
 			}
 
+			// The hook runs from hookDir, so a relative --assembly resolves from there, not from the project root.
+			hookCwd := filepath.Join(dir, tc.hookDir)
 			stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
 			a.out, a.errOut = stdout, stderr
 			state := filepath.Join(t.TempDir(), "state.json")
@@ -282,7 +286,7 @@ func TestRoundTripAgentAssemblyExport(t *testing.T) {
 				stdout.Reset()
 				stderr.Reset()
 				return a.runAssemblyRoute(context.Background(), routeOptions{
-					assembly: filepath.Join(dir, hook["--assembly"]),
+					assembly: filepath.Join(hookCwd, hook["--assembly"]),
 					digest:   hook["--digest"],
 					root:     hook["--root"],
 					state:    state,
