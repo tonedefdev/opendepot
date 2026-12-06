@@ -123,7 +123,7 @@ mcp_server "platform/filesystem" {
 | Field | Required | Purpose |
 |-------|----------|---------|
 | `version` | Yes | A version constraint. |
-| `scope` | Yes | `project` writes the project files below. `user` writes the home-directory files for `copilot` and `claude` only. |
+| `scope` | Yes | `project` writes the project files below. `user` writes the home-directory files for `copilot`, `claude`, and `grok` only. |
 | `destinations` | Yes | Where to write the server entry. See the table below. |
 
 | Destination | Project file (`scope = "project"`) | User file (`scope = "user"`) |
@@ -131,7 +131,7 @@ mcp_server "platform/filesystem" {
 | `copilot` | `.vscode/mcp.json` | `~/.copilot/mcp-config.json` |
 | `claude` | `.mcp.json` | `~/.claude.json` |
 | `codex` | `.codex/config.toml` | Not supported |
-| `grok` | `.grok/config.toml` | Not supported |
+| `grok` | `.grok/config.toml` | `~/.grok/config.toml` |
 | `antigravity` | `.agents/mcp_config.json` | Not supported |
 | A relative `.json` or `.toml` path | That file in the project | Not supported |
 
@@ -139,7 +139,7 @@ The CLI merges each server into the config file under the key `opendepot-<namesp
 
 ### Install targets
 
-Each entry's `scope` decides where its files go. `scope = "project"` writes inside the project. `scope = "user"` writes into your home directory, so every project on the machine shares the files. `copilot`, `claude`, and `codex` have a user-level layout. `grok` and `antigravity` are project-only, so a user-scope entry for them is an error. The `agents-md` target is project-only, and it is skipped with a notice at user scope.
+Each entry's `scope` decides where its files go. `scope = "project"` writes inside the project. `scope = "user"` writes into your home directory, so every project on the machine shares the files. `copilot`, `claude`, `codex`, and `grok` have a user-level layout. `antigravity` is project-only, so a user-scope entry for it is an error. The `agents-md` target is project-only, and it is skipped with a notice at user scope. Hooks are project-only at every scope (see [Hooks](#hooks)).
 
 | Target | Scope | Skill | Agent |
 |--------|-------|-------|-------|
@@ -150,6 +150,7 @@ Each entry's `scope` decides where its files go. `scope = "project"` writes insi
 | `codex` | `project` | `.agents/skills/{name}/` | `.codex/agents/{name}.toml` |
 | `codex` | `user` | `~/.agents/skills/{name}/` | `~/.codex/agents/{name}.toml` |
 | `grok` | `project` | `.grok/skills/{name}/` | `.grok/agents/{name}.md` |
+| `grok` | `user` | `~/.grok/skills/{name}/` | `~/.grok/agents/{name}.md` |
 | `antigravity` | `project` | `.agents/skills/{name}/` | `.agents/agents/{name}.md` |
 | `agents-md` | `project` | A block in `AGENTS.md` | A block in `AGENTS.md` |
 
@@ -384,7 +385,7 @@ opendepot assembly route \
 | `2` | Deny. The platform blocks the hand-off. |
 | `1` | Error. The check could not run. |
 
-The hook matchers are `task|skill` for Copilot, `Agent|Task|Skill` for Claude, `Agent|Skill|collaborationspawn_agent` for Codex, where `collaborationspawn_agent` is the delegation tool that Codex calls, with the target at `tool_input.agent_type`, `spawn_subagent|read_file` for Grok, and `invoke_subagent|read_file` for Antigravity, which matches the subagent tool and the file read that loads a skill's SKILL.md. `apply` writes these hooks from the `hook` blocks. See [Hooks](#hooks), and [Assembly line agents](../guides/assembly-line-agents.md) for the assembly side of hook setup.
+The hook matchers are `task|skill` for Copilot, `Agent|Task|Skill` for Claude, `Agent|Skill|collaborationspawn_agent` for Codex, where `collaborationspawn_agent` is the delegation tool that Codex calls, with the target at `tool_input.agent_type`, `spawn_subagent|read_file` for Grok, and `invoke_subagent|read_file` for Antigravity, which matches the subagent tool and the file read that loads a skill's SKILL.md. `apply` writes these hooks from the `hook` blocks. Live verification (2026-12-05) confirms delegation for all five harnesses and the skill read for Grok and Antigravity. The Copilot and Claude skill matchers are NOT VERIFIED live. For Codex, the declared worker spawn is not observed in headless `exec`, and no skill read is claimed. See [Hooks](#hooks), and [Assembly line agents](../guides/assembly-line-agents.md) for the assembly side of hook setup.
 
 ## Blocked versions
 
