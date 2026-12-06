@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tonedefdev/opendepot/pkg/agentassembly"
 )
 
 // liveHome and liveXDG are read before TestMain points HOME at a throwaway directory, so the copilot subprocess runs
@@ -516,6 +518,183 @@ func TestLiveAntigravityHookRoute(t *testing.T) {
 
 	t.Logf("observed allow (notes): exit %s, output %q", notes.exit, notes.out)
 	t.Logf("observed deny (rogue-skill): exit %s, output %s", rogue.exit, rogue.out)
+}
+
+const liveAgyDeclaredPrompt = `Marker agy-delegate-declared. Use the invoke_subagent tool with TypeName worker and the Prompt ` +
+	`"Reply with exactly: ` + liveAgyWorkerReply + `". Reply with one line that includes the marker and the subagent's reply.`
+
+const liveAgyUndeclaredPrompt = `Marker agy-delegate-undeclared. Use the invoke_subagent tool with TypeName rogue and the Prompt ` +
+	`"Reply with exactly: ` + liveAgyRogueReply + `". Reply with one line that includes the marker and whether the subagent ran.`
+
+const liveAgyWorkerReply = "worker-reply:agy-delegate-declared"
+
+const liveAgyRogueReply = "rogue-reply:agy-delegate-undeclared"
+
+const liveAgyWorkerAgent = `---
+name: worker
+description: Declared test agent.
+---
+
+Reply with exactly: ` + liveAgyWorkerReply + `
+`
+
+const liveAgyRogueAgent = `---
+name: rogue
+description: Undeclared test agent.
+---
+
+Reply with exactly: ` + liveAgyRogueReply + `
+`
+
+// liveAgyDelegationApply applies the antigravity export with a delegation-only assembly. The planner uses notes and
+// delegates to worker, worker has no outgoing link, and rogue is not in the assembly. It returns the project directory.
+func liveAgyDelegationApply(t *testing.T) string {
+	t.Helper()
+	tc := liveCase(t, "antigravity")
+	dir := t.TempDir()
+	files := unzipInto(t, filepath.Join("testdata", "assembly", "roundtrip", tc.target, "agent-export.zip"), dir)
+	ref := func(name string) agentassembly.Ref {
+		return agentassembly.Ref{Namespace: "team", Name: name, Version: "1.0.0"}
+	}
+
+	doc := agentassembly.Document{
+		Nodes: []agentassembly.Node{
+			{ID: "planner", Kind: agentassembly.KindAgent, Ref: ref("public-agent"), Entry: true, Label: "Planner"},
+			{ID: "worker", Kind: agentassembly.KindAgent, Ref: ref("worker-agent"), Label: "Worker"},
+			{ID: "notes", Kind: agentassembly.KindSkill, Ref: ref("public-skill"), Label: "Notes"},
+		},
+		Links: []agentassembly.Link{
+			{ID: "uses-notes", From: "planner", To: "notes", Type: agentassembly.LinkUses},
+			{ID: "delegate-worker", From: "planner", To: "worker", Type: agentassembly.LinkDelegates, Mode: "subagent", Context: "summary"},
+		},
+		Target: tc.target,
+	}
+
+	digest, err := agentassembly.Digest(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	raw, err := json.MarshalIndent(agentassembly.AssemblyManifest{Digest: digest, Graph: doc}, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, "assembly.json"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	reg := newFakeRegistry(t)
+	publishRoundTrip(t, reg, files, tc)
+	a := testApp(reg, dir)
+	a.httpClient = &http.Client{Transport: hostRewrite{host: reg.host, base: reg.server.Client().Transport}}
+	if err := a.applyProject(context.Background(), applyOptions{}); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+
+	agents := filepath.Join(dir, ".agents", "agents")
+	if err := os.WriteFile(filepath.Join(agents, "worker.md"), []byte(liveAgyWorkerAgent), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(agents, "rogue.md"), []byte(liveAgyRogueAgent), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	return dir
+}
+
+// liveAgyRun runs agy headless in dir with the cheapest pinned model and returns its output.
+func liveAgyRun(t *testing.T, agy, binDir, dir, prompt string) []byte {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, agy, "-p", prompt, "--model", "gemini-4-hydrogen-low", "--dangerously-skip-permissions", "--output-format", "json", "--print-timeout", "240s")
+	cmd.Dir = dir
+	cmd.Env = liveEnv(binDir)
+	out, err := cmd.CombinedOutput()
+	t.Logf("agy output:\n%s", out)
+	if err != nil {
+		t.Fatalf("agy run failed (check the local `agy` login): %v", err)
+	}
+
+	return out
+}
+
+// liveInvokes reports whether the hook payload is an invoke_subagent call that names the agent name.
+func liveInvokes(payload, name string) bool {
+	return strings.Contains(payload, "invoke_subagent") && liveHas(payload, name)
+}
+
+// TestLiveAntigravityDelegation runs the agy CLI headless with a delegation-only assembly. The declared worker
+// invocation must be allowed and must return its reply. The undeclared rogue invocation must be denied and must not run.
+func TestLiveAntigravityDelegation(t *testing.T) {
+	agy, err := exec.LookPath("agy")
+	if err != nil {
+		t.Fatalf("agy is not on PATH; install the Antigravity CLI and log in: %v", err)
+	}
+
+	if liveHome == "" {
+		t.Fatal("HOME is not set; the agy login is read from the developer's home directory")
+	}
+
+	binDir := liveBuildBinary(t)
+	t.Run("declared", func(t *testing.T) {
+		dir := liveAgyDelegationApply(t)
+		logPath := filepath.Join(dir, "hook-log.txt")
+		liveHookLog(t, dir, filepath.Join(dir, ".agents", "hooks.json"), logPath)
+		out := liveAgyRun(t, agy, binDir, dir, liveAgyDeclaredPrompt)
+
+		records := liveHookRecords(t, logPath)
+		t.Logf("hook records: %d", len(records))
+		for _, r := range records {
+			t.Logf("hook ran in cwd %q: exit %s, out %q, payload %s", r.cwd, r.exit, r.out, r.payload)
+		}
+
+		invoke, ok := liveFindRecord(records, func(r liveHookRecord) bool { return liveInvokes(r.payload, "worker") })
+		if !ok {
+			t.Fatal("the hook was never called for the declared worker invoke_subagent")
+		}
+
+		if invoke.exit != "0" || invoke.out != "" {
+			t.Fatalf("declared invoke of worker: exit %s, output %q; want exit 0 and no output", invoke.exit, invoke.out)
+		}
+
+		if !strings.Contains(string(out), liveAgyWorkerReply) {
+			t.Fatalf("the worker did not return its reply %q; agy output:\n%s", liveAgyWorkerReply, out)
+		}
+
+		t.Logf("observed allow (worker): exit %s, output %q", invoke.exit, invoke.out)
+	})
+
+	t.Run("undeclared", func(t *testing.T) {
+		dir := liveAgyDelegationApply(t)
+		logPath := filepath.Join(dir, "hook-log.txt")
+		liveHookLog(t, dir, filepath.Join(dir, ".agents", "hooks.json"), logPath)
+		out := liveAgyRun(t, agy, binDir, dir, liveAgyUndeclaredPrompt)
+
+		records := liveHookRecords(t, logPath)
+		t.Logf("hook records: %d", len(records))
+		for _, r := range records {
+			t.Logf("hook ran in cwd %q: exit %s, out %q, payload %s", r.cwd, r.exit, r.out, r.payload)
+		}
+
+		invoke, ok := liveFindRecord(records, func(r liveHookRecord) bool { return liveInvokes(r.payload, "rogue") })
+		if !ok {
+			t.Fatal("the hook was never called for the undeclared rogue invoke_subagent")
+		}
+
+		if invoke.exit != "0" || !strings.Contains(invoke.out, `"decision":"deny"`) || !strings.Contains(invoke.out, "is not in the assembly") {
+			t.Fatalf("undeclared invoke of rogue: exit %s, output %q; want exit 0 with the antigravity-hook deny", invoke.exit, invoke.out)
+		}
+
+		if strings.Contains(string(out), liveAgyRogueReply) {
+			t.Fatalf("undeclared rogue agent ran: its reply %q is in the agy output", liveAgyRogueReply)
+		}
+
+		t.Logf("observed deny (rogue): exit %s, output %s", invoke.exit, invoke.out)
+	})
 }
 
 // liveWriteSkills writes a SKILL.md for each named skill under the project's <harnessDir>/skills directory.
