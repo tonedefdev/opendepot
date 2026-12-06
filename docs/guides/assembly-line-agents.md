@@ -91,27 +91,26 @@ Export is blocked when a validation error is present.
 
 The `opendepot assembly route` command checks each subagent call against the graph. Wire it into the agent tool's pre-tool hook. The hook denies calls that the graph does not allow.
 
+The hook does not fix a target. The harness sends the tool call as JSON on stdin, and the route reads the caller and the target from that payload. A hook with a fixed target would let an undeclared subagent run, so the hook command takes no `--from` or `--to`.
+
 ```bash
 opendepot assembly route \
   --assembly ./assembly.json \
-  --from lead \
-  --to reviewer \
-  --link delegates \
-  --state ./state.json \
+  --digest <sha> \
+  --root <root> \
   --format copilot-hook
 ```
 
 | Flag | Required | Description |
 |------|----------|-------------|
 | `--assembly` | Yes | Path to the exported assembly. |
-| `--from` | Yes | Name of the calling agent. |
-| `--to` | Yes | Name of the target agent. |
-| `--link` | No | ID of the link to route through. Defaults to any link from `--from` to `--to`. |
+| `--digest` | No | Assembly digest recorded at apply. A different digest denies the call with reason `digest_mismatch`. An empty value skips the check. |
+| `--root` | No | Entry agent ID. The caller when the hook payload has no agent identity. |
 | `--state` | No | Path to the retry counter state file. |
 | `--jev` | No | Asks the registry for a live stop-retrying decision. An unreachable registry falls back to the saved decision. |
 | `--registry` | No | Registry host for `--jev`. Defaults to the project registry. |
 | `--summary-file` | No | File whose first 4 KiB are sent as the summary context. |
-| `--format` | No | `text` (default, deny message to stderr), `copilot-hook`, or `claude-hook` (JSON on stdout). |
+| `--format` | No | `text` (default, deny message to stderr), `copilot-hook`, or `claude-hook` (JSON on stdout). Hook formats read the tool payload from stdin. |
 
 The command exits with `0` to allow a call, `2` to deny it, and `1` on an error.
 
@@ -124,7 +123,7 @@ Match the subagent tool name in the hook configuration.
     ```json
     {
       "matcher": "^(task|runSubagent|Agent|Task)$",
-      "command": "opendepot assembly route --assembly ./assembly.json --from lead --to reviewer --format copilot-hook"
+      "command": "opendepot assembly route --assembly ./assembly.json --digest <sha> --root <root> --format copilot-hook"
     }
     ```
 
@@ -135,7 +134,7 @@ Match the subagent tool name in the hook configuration.
     ```json
     {
       "matcher": "Agent|Task",
-      "command": "opendepot assembly route --assembly ./assembly.json --from lead --to reviewer --format claude-hook"
+      "command": "opendepot assembly route --assembly ./assembly.json --digest <sha> --root <root> --format claude-hook"
     }
     ```
 
