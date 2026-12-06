@@ -385,7 +385,7 @@ var agentAssemblyHooks = map[string]agentAssemblyHook{
 		payload: "The route reads the delegation target from agent_type and the skill from skill.",
 		deny:    `{"permissionDecision": "deny", "permissionDecisionReason": "..."}`,
 		trust:   "Trust prompt behavior for the Copilot hook is unverified; check the Copilot CLI if it asks.",
-		label:   "verified live (delegation; skill not verified)",
+		label:   "verified with the real model (Step 16b) and the mock provider (Step 16a) (delegation; skill not verified)",
 	},
 	agentassembly.TargetClaude: {
 		path:   ".claude/settings.json",
@@ -403,7 +403,7 @@ var agentAssemblyHooks = map[string]agentAssemblyHook{
 		payload: "The route reads the delegation target from tool_input.subagent_type.",
 		deny:    `{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "..."}}`,
 		trust:   "Trust prompt behavior for the Claude Code hook is unverified; check Claude Code if it asks.",
-		label:   "verified live (delegation; skill not verified)",
+		label:   "verified with the real model (Step 16b) and the mock provider (Step 16a) (delegation; skill not verified)",
 	},
 	agentassembly.TargetCodex: {
 		path:   ".codex/hooks.json",
@@ -421,7 +421,7 @@ var agentAssemblyHooks = map[string]agentAssemblyHook{
 		payload: "The route reads the delegation target from tool_input.agent_type.",
 		deny:    `{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "..."}}`,
 		trust:   "Run /hooks in Codex to review and trust the hook before it runs.",
-		label:   "verified live for the gate (delegation deny and allow); worker spawn not observed",
+		label:   "mock (16a) PASS; live gate (16b) PASS; worker spawn not observed",
 	},
 	agentassembly.TargetGrok: {
 		path:   ".grok/hooks/opendepot.json",
@@ -439,7 +439,7 @@ var agentAssemblyHooks = map[string]agentAssemblyHook{
 		payload: "The route reads the delegation target from tool_input.subagent_type and the skill file from tool_input.target_file.",
 		deny:    `{"decision": "deny", "reason": "..."}`,
 		trust:   "Run /hooks-trust in Grok to trust the hook before it runs.",
-		label:   "verified live (delegation and skill)",
+		label:   "verified with the real model (Step 16b) and the mock provider (Step 16a) (delegation and skill)",
 	},
 	agentassembly.TargetAntigravity: {
 		path:   ".agents/hooks.json",
@@ -457,7 +457,7 @@ var agentAssemblyHooks = map[string]agentAssemblyHook{
 		payload: "The route reads the delegation target from toolCall.args.TypeName and the skill file from toolCall.args.Path. Antigravity runs the hook from the .agents directory, so the command passes --assembly ../assembly.json, relative to that directory.",
 		deny:    `{"decision": "deny", "reason": "..."}`,
 		trust:   "Trust prompt behavior for the Antigravity hook is unverified; check Antigravity if it asks.",
-		label:   "verified live (delegation and skill)",
+		label:   "verified with the real model (Step 16b) and the mock provider (Step 16a) (delegation and skill)",
 	},
 }
 
