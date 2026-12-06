@@ -931,7 +931,7 @@ func TestAgentAssemblyReadmeHookPerTarget(t *testing.T) {
 		format string
 		label  string
 	}{
-		{agentassembly.TargetCopilot, ".github/hooks/opendepot.json", "copilot-hook", "verified live (Step 16b)"},
+		{agentassembly.TargetCopilot, ".github/hooks/opendepot.json", "copilot-hook", "verified live (delegation; skill not verified)"},
 		{agentassembly.TargetClaude, ".claude/settings.json", "claude-hook", "verified live (delegation; skill not verified)"},
 		{agentassembly.TargetCodex, ".codex/hooks.json", "claude-hook", "verified live for the gate (delegation deny and allow); worker spawn not observed"},
 		{agentassembly.TargetGrok, ".grok/hooks/opendepot.json", "grok-hook", "verified live (delegation and skill)"},

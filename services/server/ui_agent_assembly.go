@@ -385,7 +385,7 @@ var agentAssemblyHooks = map[string]agentAssemblyHook{
 		payload: "The route reads the delegation target from agent_type and the skill from skill.",
 		deny:    `{"permissionDecision": "deny", "permissionDecisionReason": "..."}`,
 		trust:   "Trust the hook in Copilot if it asks before the first run.",
-		label:   "verified live (Step 16b)",
+		label:   "verified live (delegation; skill not verified)",
 	},
 	agentassembly.TargetClaude: {
 		path:   ".claude/settings.json",
