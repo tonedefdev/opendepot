@@ -708,7 +708,7 @@ func (a *app) applyProject(ctx context.Context, opts applyOptions) error {
 			return err
 		}
 
-		if err := os.WriteFile(a.path(agentsMDFile), []byte(agentsContent), 0o644); err != nil {
+		if err := writeFileNoFollow(a.path(agentsMDFile), []byte(agentsContent), 0o644); err != nil {
 			return err
 		}
 	}
