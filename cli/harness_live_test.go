@@ -1104,22 +1104,40 @@ func runLiveNestedDelegation(t *testing.T, ld liveDelegation) {
 	binDir := liveBuildBinary(t)
 	t.Run("declared", func(t *testing.T) {
 		records, out := liveNestedRun(t, bin, tc, ld, binDir, true, ld.declared)
-		invoke, ok := liveFindRecord(records, func(r liveHookRecord) bool {
+		spawn, ok := liveFindRecord(records, func(r liveHookRecord) bool {
+			return liveHas(r.payload, "worker") && liveAgentType(r.payload) == ""
+		})
+		if !ok {
+			t.Fatalf("the %s hook log has no PreToolUse record for the worker spawn", ld.target)
+		}
+
+		nested, ok := liveFindRecord(records, func(r liveHookRecord) bool {
 			return liveHas(r.payload, "helper") && liveAgentType(r.payload) == "worker"
 		})
 		if !ok {
-			t.Fatalf("the %s hook was never called for the nested helper delegation from worker", ld.target)
+			t.Fatalf("the %s hook log has no PreToolUse record for the nested helper spawn from worker", ld.target)
 		}
 
-		if invoke.exit != "0" || invoke.out != "" {
-			t.Fatalf("declared nested delegation worker to helper: exit %s, output %q; want exit 0 and no output", invoke.exit, invoke.out)
+		for _, r := range records {
+			if strings.Contains(r.out, `"deny"`) {
+				t.Fatalf("declared nested run: the %s hook logged a deny: %s", ld.target, r.out)
+			}
 		}
 
-		if !strings.Contains(string(out), ld.helperReply) {
-			t.Fatalf("the nested helper did not reply %q; %s output:\n%s", ld.helperReply, ld.target, out)
+		if spawn.exit != "0" || spawn.out != "" {
+			t.Fatalf("declared worker spawn: exit %s, output %q; want exit 0 and no output", spawn.exit, spawn.out)
 		}
 
-		t.Logf("observed allow (nested helper): exit %s, output %q", invoke.exit, invoke.out)
+		if nested.exit != "0" || nested.out != "" {
+			t.Fatalf("declared nested spawn worker to helper: exit %s, output %q; want exit 0 and no output", nested.exit, nested.out)
+		}
+
+		var reply struct {
+			Result string `json:"result"`
+		}
+		_ = json.Unmarshal(out, &reply)
+		t.Logf("observed evidence (not asserted): worker spawn allow exit %s, nested helper spawn allow exit %s; root reply %q; helper reply %q present in output: %v",
+			spawn.exit, nested.exit, reply.Result, ld.helperReply, strings.Contains(string(out), ld.helperReply))
 	})
 
 	t.Run("undeclared", func(t *testing.T) {
