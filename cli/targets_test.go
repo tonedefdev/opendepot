@@ -179,12 +179,12 @@ func TestInstallTargetsUserScopeSkipsAgentsMD(t *testing.T) {
 	}
 }
 
-func TestInstallTargetsRejectsUserGrokAndInvalidScope(t *testing.T) {
+func TestInstallTargetsRejectsUserAntigravityAndInvalidScope(t *testing.T) {
 	isolateHome(t)
 
-	_, err := (&project{targets: []string{targetGrok}}).installTargets(entry{kind: kindAgent, name: "reviewer", scope: scopeUser})
-	if err == nil || !strings.Contains(err.Error(), "grok has no user-level layout") {
-		t.Fatalf("installTargets() grok user error = %v", err)
+	_, err := (&project{targets: []string{targetAntigravity}}).installTargets(entry{kind: kindAgent, name: "reviewer", scope: scopeUser})
+	if err == nil || !strings.Contains(err.Error(), "antigravity has no user-level layout") {
+		t.Fatalf("installTargets() antigravity user error = %v", err)
 	}
 
 	_, err = (&project{targets: []string{targetCopilot}}).installTargets(entry{kind: kindAgent, name: "reviewer"})
