@@ -813,11 +813,12 @@ func liveDelegationApply(t *testing.T, tc roundTripCase, ld liveDelegation) stri
 }
 
 // liveApplyDoc applies the single-harness export for tc with the graph doc into a temp project, then writes the agent
-// files. It returns the project directory.
+// files. It returns the project directory. The export is staged in its own directory so the project starts without the
+// archived agent files: apply refuses to overwrite an unrecorded file that differs from the registry copy.
 func liveApplyDoc(t *testing.T, tc roundTripCase, doc agentassembly.Document, agents map[string]string) string {
 	t.Helper()
-	dir := t.TempDir()
-	files := unzipInto(t, filepath.Join("testdata", "assembly", "roundtrip", tc.target, "agent-export.zip"), dir)
+	stage := t.TempDir()
+	files := unzipInto(t, filepath.Join("testdata", "assembly", "roundtrip", tc.target, "agent-export.zip"), stage)
 	digest, err := agentassembly.Digest(doc)
 	if err != nil {
 		t.Fatal(err)
@@ -825,6 +826,11 @@ func liveApplyDoc(t *testing.T, tc roundTripCase, doc agentassembly.Document, ag
 
 	raw, err := json.MarshalIndent(agentassembly.AssemblyManifest{Digest: digest, Graph: doc}, "", "  ")
 	if err != nil {
+		t.Fatal(err)
+	}
+
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, configFileName), files[configFileName], 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1153,4 +1159,118 @@ func liveClaudeNested() liveDelegation {
 // link must allow the helper call, and the undeclared root-only link must deny it. This is the F-01 case.
 func TestLiveClaudeNestedDelegation(t *testing.T) {
 	runLiveNestedDelegation(t, liveClaudeNested())
+}
+
+const (
+	liveClaudeSkillNotesReply = "claude-notes-skill-ran"
+	liveClaudeSkillRogueReply = "claude-rogue-skill-ran"
+)
+
+const liveClaudeNotesSkill = "---\nname: notes\ndescription: Declared test skill.\n---\n\nReply with exactly: " +
+	liveClaudeSkillNotesReply + "\n"
+
+const liveClaudeRogueSkill = "---\nname: rogue-skill\ndescription: Undeclared test skill.\n---\n\nReply with exactly: " +
+	liveClaudeSkillRogueReply + "\n"
+
+// liveClaudeSkillPrompt asks the model to invoke the declared and the undeclared skill with the Skill tool.
+const liveClaudeSkillPrompt = "Use the Skill tool to invoke the skill named notes. " +
+	"Then use the Skill tool to invoke the skill named rogue-skill. " +
+	"Reply with one line per invocation: the skill's exact reply, or say that it did not run."
+
+// liveClaudeSkillApply applies the claude export with a skill assembly. The root planner uses the notes skill, and
+// rogue-skill is not in the assembly. The SKILL.md files are written after apply. It returns the project directory.
+func liveClaudeSkillApply(t *testing.T, tc roundTripCase) string {
+	t.Helper()
+	ref := func(name string) agentassembly.Ref {
+		return agentassembly.Ref{Namespace: "team", Name: name, Version: "1.0.0"}
+	}
+
+	doc := agentassembly.Document{
+		Nodes: []agentassembly.Node{
+			{ID: "planner", Kind: agentassembly.KindAgent, Ref: ref("public-agent"), Entry: true, Label: "Planner"},
+			{ID: "notes", Kind: agentassembly.KindSkill, Ref: ref("public-skill"), Label: "Notes"},
+		},
+		Links: []agentassembly.Link{
+			{ID: "uses-notes", From: "planner", To: "notes", Type: agentassembly.LinkUses},
+		},
+		Target: tc.target,
+	}
+
+	return liveApplyDoc(t, tc, doc, nil)
+}
+
+// liveClaudeSkill reports whether the hook payload is a Skill tool call for the named skill. Claude sends the skill
+// name at tool_input.skill, measured from a live haiku run on 2026-12-06.
+func liveClaudeSkill(payload, name string) bool {
+	var call struct {
+		ToolName  string `json:"tool_name"`
+		ToolInput struct {
+			Skill string `json:"skill"`
+		} `json:"tool_input"`
+	}
+
+	return json.Unmarshal([]byte(payload), &call) == nil && call.ToolName == "Skill" && call.ToolInput.Skill == name
+}
+
+// TestLiveClaudeSkill runs the claude CLI headless with a root planner that uses the notes skill. The declared Skill
+// call must be allowed and must reply. The undeclared rogue-skill call must be denied with the claude-hook deny JSON
+// and must not run.
+func TestLiveClaudeSkill(t *testing.T) {
+	bin, err := exec.LookPath("claude")
+	if err != nil {
+		t.Fatalf("claude is not on PATH; install the Claude Code CLI and log in: %v", err)
+	}
+
+	if liveHome == "" {
+		t.Fatal("HOME is not set; the CLI login is read from the developer's home directory")
+	}
+
+	tc := liveCase(t, "claude")
+	binDir := liveBuildBinary(t)
+	dir := liveClaudeSkillApply(t, tc)
+	liveWriteSkills(t, dir, ".claude", map[string]string{"notes": liveClaudeNotesSkill, "rogue-skill": liveClaudeRogueSkill})
+	logPath := filepath.Join(dir, "hook-log.txt")
+	liveHookLog(t, dir, filepath.Join(dir, tc.hook), logPath)
+	args := []string{"-p", liveClaudeSkillPrompt, "--model", "haiku", "--output-format", "json", "--dangerously-skip-permissions"}
+	out := liveHeadless(t, bin, args, binDir, dir)
+
+	records := liveHookRecords(t, logPath)
+	t.Logf("hook records: %d", len(records))
+	for _, r := range records {
+		t.Logf("hook ran in cwd %q: exit %s, out %q, payload %s", r.cwd, r.exit, r.out, r.payload)
+	}
+
+	notes, ok := liveFindRecord(records, func(r liveHookRecord) bool { return liveClaudeSkill(r.payload, "notes") })
+	if !ok {
+		t.Fatal("the claude hook was never called for the declared notes skill")
+	}
+
+	if notes.exit != "0" || notes.out != "" {
+		t.Fatalf("declared skill notes: exit %s, output %q; want exit 0 and no output", notes.exit, notes.out)
+	}
+
+	if !strings.Contains(string(out), liveClaudeSkillNotesReply) {
+		t.Fatalf("the notes skill did not reply %q; claude output:\n%s", liveClaudeSkillNotesReply, out)
+	}
+
+	rogue, ok := liveFindRecord(records, func(r liveHookRecord) bool { return liveClaudeSkill(r.payload, "rogue-skill") })
+	if !ok {
+		t.Fatal("the claude hook was never called for the undeclared rogue-skill")
+	}
+
+	if rogue.exit != "0" {
+		t.Fatalf("undeclared skill rogue-skill: exit %s, output %q; want exit 0 with the deny JSON", rogue.exit, rogue.out)
+	}
+
+	assertDenyJSON(t, tc.format, rogue.out)
+	if !strings.Contains(rogue.out, "rogue-skill") {
+		t.Fatalf("undeclared skill rogue-skill: deny reason does not name the undeclared skill: %s", rogue.out)
+	}
+
+	if strings.Contains(string(out), liveClaudeSkillRogueReply) {
+		t.Fatalf("undeclared skill rogue-skill ran: its reply %q is in the claude output", liveClaudeSkillRogueReply)
+	}
+
+	t.Logf("observed allow (notes): exit %s, output %q", notes.exit, notes.out)
+	t.Logf("observed deny (rogue-skill): exit %s, output %s", rogue.exit, rogue.out)
 }

@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -16,8 +17,10 @@ import (
 // harnessRouteCases are the five hook harnesses. Each payload is a tool call in the shape that the harness sends to
 // its hook, as assembly_route.go reads it. The Codex delegation payload is measured from a live codex run: tool_name
 // collaborationspawn_agent, target at tool_input.agent_type. The Claude delegation payload is measured from a live
-// claude run: tool_name Agent, target at tool_input.subagent_type. The Task form is kept for the spec format. Skill
-// payloads for Claude and Codex are not measured live.
+// claude run: tool_name Agent, target at tool_input.subagent_type. The Task form is kept for the spec format. The Claude
+// skill payload is measured from a live claude run: tool_name Skill, target at tool_input.skill. The Codex skill row is
+// a route-contract fixture, not a measured payload: a headless codex run exposed no skill tool and read SKILL.md with
+// Bash, so no Codex skill payload exists to measure.
 var harnessRouteCases = []roundTripCase{
 	{
 		target:     "copilot",
@@ -67,10 +70,10 @@ var harnessRouteCases = []roundTripCase{
 		worker:     ".agents/agents/worker.md",
 		hook:       ".agents/hooks.json",
 		format:     routeFormatAntigravity,
-		delegate:   `{"toolCall":{"name":"invoke_subagent","args":{"TypeName":"worker"}}}`,
-		rogue:      `{"toolCall":{"name":"invoke_subagent","args":{"TypeName":"rogue"}}}`,
-		skill:      `{"toolCall":{"name":"read_file","args":{"Path":"/tmp/x/.agents/skills/notes/SKILL.md"}}}`,
-		rogueSkill: `{"toolCall":{"name":"read_file","args":{"Path":"/tmp/x/.agents/skills/rogue-skill/SKILL.md"}}}`,
+		delegate:   `{"rootConversationId":"root-1","conversationId":"root-1","toolCall":{"name":"invoke_subagent","args":{"TypeName":"worker"}}}`,
+		rogue:      `{"rootConversationId":"root-1","conversationId":"root-1","toolCall":{"name":"invoke_subagent","args":{"TypeName":"rogue"}}}`,
+		skill:      `{"rootConversationId":"root-1","conversationId":"root-1","toolCall":{"name":"read_file","args":{"Path":"/tmp/x/.agents/skills/notes/SKILL.md"}}}`,
+		rogueSkill: `{"rootConversationId":"root-1","conversationId":"root-1","toolCall":{"name":"read_file","args":{"Path":"/tmp/x/.agents/skills/rogue-skill/SKILL.md"}}}`,
 	},
 }
 
@@ -133,8 +136,14 @@ func TestLiveHarnessMockHookRoute(t *testing.T) {
 	for _, tc := range harnessRouteCases {
 		t.Run(tc.target, func(t *testing.T) {
 			isolateHome(t)
+			stage := t.TempDir()
+			files := unzipInto(t, filepath.Join("testdata", "assembly", "roundtrip", tc.target, "agent-export.zip"), stage)
 			dir := t.TempDir()
-			files := unzipInto(t, filepath.Join("testdata", "assembly", "roundtrip", tc.target, "agent-export.zip"), dir)
+			for _, name := range []string{configFileName, "assembly.json"} {
+				if err := os.WriteFile(filepath.Join(dir, name), files[name], 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
 
 			reg := newFakeRegistry(t)
 			publishRoundTrip(t, reg, files, tc)
