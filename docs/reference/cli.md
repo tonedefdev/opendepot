@@ -49,7 +49,7 @@ The server image bundles the binaries at `/opt/opendepot/cli/`. The image build 
 | `opendepot list skills`, `opendepot list agents`, or `opendepot list mcpservers` | List the skills, agents, or MCP servers on a registry. Read-only. See [List skills and agents](#list-skills-and-agents). |
 | `opendepot describe skill <namespace/name>`, `opendepot describe agent <namespace/name>`, or `opendepot describe mcpserver <namespace/name>` | Show every detail for one resource. `--json` prints them as JSON. |
 | `opendepot suggest <task>` | Rank the skills, agents, or MCP servers on a registry for a task. Requires Jev suggest on the registry. See [Suggest](#suggest). |
-| `opendepot assembly route` | Check one hand-off between Agent Assembly nodes. Used as a hook. Exits `0` to allow, `2` to deny, and `1` on error. See [Assembly route](#assembly-route). |
+| `opendepot assembly route` | Check one hand-off between Agent Assembly nodes. Used as a hook. Text format exits `0` to allow, `2` to deny, and `1` on error. JSON hook formats exit `0` and write the decision to standard output. See [Assembly route](#assembly-route). |
 
 Command failures are written to standard error in a distinct error section, with the source when available and the underlying details. Jev assessment output includes an `Error` row; `none reported` means the assessment did not report an error.
 
@@ -377,13 +377,16 @@ opendepot assembly route \
 | `--jev` | No | Ask the registry for a live stop-retrying decision. An unreachable registry falls back to the saved decision. |
 | `--registry` | No | Registry host for `--jev`. Defaults to the project registry. |
 | `--summary-file` | No | File with a hand-off summary sent with `--jev`. Only the first 4 KiB is read. |
-| `--format` | No | `text` (default, writes to standard error), `copilot-hook`, or `claude-hook` (JSON on standard output). `grok-hook` also writes JSON on standard output, as `{"decision":"deny","reason":...}`, for Grok. `antigravity-hook` also writes JSON on standard output, as `{"decision":"deny","reason":...}`, for Antigravity. |
+| `--format` | No | `text` (default, writes to standard error), `copilot-hook`, `claude-hook`, `grok-hook`, or `antigravity-hook`. The hook formats write JSON on standard output: `copilot-hook` writes `{"permissionDecision":"deny",...}`, `claude-hook` writes the same fields nested under `hookSpecificOutput`, and `grok-hook` and `antigravity-hook` write `{"decision":"deny","reason":...}`. |
+| `--digest` | No | Assembly digest recorded at `apply`. A different digest denies with reason `digest_mismatch`. An empty digest skips the check for `text`. The hook formats require a non-empty digest, and they deny when it is empty. |
 
 | Exit code | Meaning |
 |-----------|---------|
-| `0` | Allow. |
-| `2` | Deny. The platform blocks the hand-off. |
+| `0` | Allow. Hook formats also exit `0` when they deny, and the deny is in the JSON on standard output. |
+| `2` | Deny, for the `text` format only. The platform blocks the hand-off. |
 | `1` | Error. The check could not run. |
+
+The hook formats never exit `2`. The harness reads the deny from standard output and acts on it only when the hook exits `0`.
 
 The hook matchers are `task|skill` for Copilot, `Agent|Task|Skill` for Claude, `Agent|Skill|collaborationspawn_agent` for Codex, where `collaborationspawn_agent` is the delegation tool that Codex calls, with the target at `tool_input.agent_type`, `spawn_subagent|read_file` for Grok, and `invoke_subagent|read_file` for Antigravity, which matches the subagent tool and the file read that loads a skill's SKILL.md. `apply` writes these hooks from the `hook` blocks. Live verification (2026-12-05) confirms delegation for all five harnesses and the skill read for Grok and Antigravity. The Copilot and Claude skill matchers are NOT VERIFIED live. For Codex, the declared worker spawn is not observed in headless `exec`, and no skill read is claimed. See [Hooks](#hooks), and [Assembly line agents](../guides/assembly-line-agents.md) for the assembly side of hook setup.
 

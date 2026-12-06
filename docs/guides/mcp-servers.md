@@ -136,7 +136,7 @@ mcp_server "platform/docs-search" {
 | `copilot` | `.vscode/mcp.json` | `~/.copilot/mcp-config.json` | VS Code and GitHub Copilot. |
 | `claude` | `.mcp.json` | `~/.claude.json` | Claude Code. |
 | `codex` | `.codex/config.toml` | Not supported | Codex. |
-| `grok` | `~/.grok/config.toml` | Grok Build. `GROK_HOME` is not read. |
+| `grok` | `.grok/config.toml` | `~/.grok/config.toml` | Grok Build. `GROK_HOME` is not read. |
 | `antigravity` | `.agents/mcp_config.json` | Not supported | Antigravity CLI (`agy`). |
 
 With `scope = "user"`, only `copilot`, `claude`, and `grok` are allowed.
