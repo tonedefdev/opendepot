@@ -104,6 +104,10 @@ func TestRouteFailsClosedOnEmptyDigestForHookFormats(t *testing.T) {
 	if code != routeExitDeny {
 		t.Fatalf("code = %d, want %d", code, routeExitDeny)
 	}
+
+	if !strings.Contains(a.out.(*bytes.Buffer).String(), "the digest is missing") {
+		t.Fatalf("deny reason does not state the digest is missing: %s", a.out.(*bytes.Buffer).String())
+	}
 }
 
 func TestRouteAllowsEmptyDigestForText(t *testing.T) {
@@ -131,6 +135,35 @@ func TestRouteRefusesSymlinkedStateDirectory(t *testing.T) {
 
 	if _, statErr := os.Stat(filepath.Join(target, "assembly-state.json")); !errors.Is(statErr, os.ErrNotExist) {
 		t.Fatalf("state was written through the symlink: %v", statErr)
+	}
+}
+
+func TestRouteRefusesSymlinkedStateFile(t *testing.T) {
+	opts := routeOpts(t, writeAssembly(t, routeDoc()), routePlanner, routeWorker)
+	target := filepath.Join(t.TempDir(), "outside.json")
+	if err := os.WriteFile(target, []byte("outside\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.MkdirAll(filepath.Dir(opts.state), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Symlink(target, opts.state); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := saveRouteState(opts.state, agentassembly.RouteState{}); err == nil {
+		t.Fatal("expected symlinked state file to be refused")
+	}
+
+	raw, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if string(raw) != "outside\n" {
+		t.Fatalf("outside file was modified through the symlink: %q", raw)
 	}
 }
 

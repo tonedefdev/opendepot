@@ -124,7 +124,11 @@ func (a *app) runAssemblyRoute(ctx context.Context, opts routeOptions) (int, err
 		return routeExitError, fmt.Errorf("assembly route: parse assembly: %w", err)
 	}
 
-	if (opts.format != routeFormatText && opts.digest == "") || (opts.digest != "" && opts.digest != m.Digest) {
+	if opts.format != routeFormatText && opts.digest == "" {
+		return a.routeDeny(opts.format, "the digest is missing; pass --digest from apply", agentassembly.RouteCodeDigestMismatch)
+	}
+
+	if opts.digest != "" && opts.digest != m.Digest {
 		return a.routeDeny(opts.format, "assembly.json changed after apply; re-apply to refresh the hook", agentassembly.RouteCodeDigestMismatch)
 	}
 
@@ -385,7 +389,7 @@ func saveRouteState(path string, state agentassembly.RouteState) error {
 		return fmt.Errorf("assembly route: create state directory: %w", err)
 	}
 
-	if err := os.WriteFile(path, append(raw, '\n'), 0o600); err != nil {
+	if err := writeFileNoFollow(path, append(raw, '\n'), 0o600); err != nil {
 		return fmt.Errorf("assembly route: write state: %w", err)
 	}
 

@@ -94,6 +94,31 @@ func TestCopyFileRefusesSymlinkAtDestination(t *testing.T) {
 	}
 }
 
+func TestWriteFileNoFollowRefusesSymlinkAtDestination(t *testing.T) {
+	outside := filepath.Join(t.TempDir(), "outside.json")
+	if err := os.WriteFile(outside, []byte("outside\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	dst := filepath.Join(t.TempDir(), "assembly-state.json")
+	if err := os.Symlink(outside, dst); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+
+	if err := writeFileNoFollow(dst, []byte("written\n"), 0o600); err == nil {
+		t.Fatal("writeFileNoFollow() succeeded through a symlink at the destination, want error")
+	}
+
+	got, err := os.ReadFile(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if string(got) != "outside\n" {
+		t.Fatalf("writeFileNoFollow() wrote through the symlink: %q", got)
+	}
+}
+
 func TestVerifyProjectRefusesSymlinkedLockFile(t *testing.T) {
 	project := t.TempDir()
 	outside := t.TempDir()
