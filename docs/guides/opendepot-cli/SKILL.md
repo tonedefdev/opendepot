@@ -82,7 +82,7 @@ If no approved item fits the task, say so in your reply and continue with your o
 | `--allow-older-versions` | Install an older matching version when the newest one is blocked, rejected, or failed assessment. |
 | `--trust-new-key` | Re-pin a rotated signing key. |
 | `--no-prompt` | Never prompt. Fail instead. |
-| `--force` | Overwrite `AGENTS.md` blocks or locally edited target files. `apply` only. |
+| `--force` | Overwrite `AGENTS.md` blocks or locally edited target files. |
 
 `plan` accepts the same flags except `--no-prompt`.
 
