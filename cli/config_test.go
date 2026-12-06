@@ -367,7 +367,7 @@ func TestLoadConfigHookRejectsSymlinkedAssembly(t *testing.T) {
 	}
 
 	if err := os.Symlink(filepath.Join(dir, "real"), filepath.Join(dir, "linked")); err != nil {
-		t.Fatal(err)
+		t.Skipf("symlinks unsupported: %v", err)
 	}
 
 	path := filepath.Join(dir, configFileName)
