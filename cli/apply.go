@@ -88,7 +88,7 @@ func (a *app) writeHooks(plans []plannedHook) error {
 			return err
 		}
 
-		if err := os.WriteFile(a.path(p.writer.path), p.content, 0o644); err != nil {
+		if err := writeFileNoFollow(a.path(p.writer.path), p.content, 0o644); err != nil {
 			return fmt.Errorf("write hook %s: %w", p.writer.path, err)
 		}
 

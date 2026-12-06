@@ -42,6 +42,37 @@ func TestMergeMatcherHooksKeepsForeignAndIsIdempotent(t *testing.T) {
 	}
 }
 
+func TestWriteHooksRefusesSymlinkAtHookPath(t *testing.T) {
+	project := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(outside, []byte("outside\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.MkdirAll(filepath.Join(project, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Symlink(outside, filepath.Join(project, claudeHookPath)); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+
+	a := &app{out: &bytes.Buffer{}, dir: project}
+	plans := []plannedHook{{harness: targetClaude, writer: claudeHookWriter, content: []byte("hook\n"), changed: true}}
+	if err := a.writeHooks(plans); err == nil {
+		t.Fatal("writeHooks() succeeded through a symlink at the hook path, want error")
+	}
+
+	got, err := os.ReadFile(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if string(got) != "outside\n" {
+		t.Fatalf("writeHooks() wrote through the symlink: %q", got)
+	}
+}
+
 func TestCodexHookMatcherIncludesDelegationTool(t *testing.T) {
 	out, err := mergeMatcherHooks(codexHookPath, codexHookMatcher, nil, []string{"opendepot assembly route --root a --format claude"})
 	if err != nil {
