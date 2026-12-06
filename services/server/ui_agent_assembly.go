@@ -454,7 +454,7 @@ var agentAssemblyHooks = map[string]agentAssemblyHook{
     ]
   }
 }`,
-		payload: "The route reads the delegation target from toolCall.args.TypeName and the skill file from toolCall.args.Path. Antigravity runs the hook from the .agents directory, so the relative --assembly path resolves only when the hook runs from the project root; the live check ran from the project root.",
+		payload: "The route reads the delegation target from toolCall.args.TypeName and the skill file from toolCall.args.Path. Antigravity runs the hook from the .agents directory, so the command passes --assembly ../assembly.json, relative to that directory.",
 		deny:    `{"decision": "deny", "reason": "..."}`,
 		trust:   "Trust the hook in Antigravity if it asks before the first run.",
 		label:   "verified live (delegation and skill)",
@@ -490,7 +490,13 @@ func agentAssemblyHookSection(digest, target string) string {
 		return ""
 	}
 
-	command := fmt.Sprintf("opendepot assembly route --assembly assembly.json --digest %s --root <root> --format %s", digest, hook.format)
+	// Antigravity runs the hook from the hook directory, so the assembly path is relative to it.
+	assemblyPath := "assembly.json"
+	if target == agentassembly.TargetAntigravity {
+		assemblyPath = "../assembly.json"
+	}
+
+	command := fmt.Sprintf("opendepot assembly route --assembly %s --digest %s --root <root> --format %s", assemblyPath, digest, hook.format)
 
 	return fmt.Sprintf(`
 ## Hook
