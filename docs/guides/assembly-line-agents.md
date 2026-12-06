@@ -110,7 +110,7 @@ opendepot assembly route \
 | `--jev` | No | Asks the registry for a live stop-retrying decision. An unreachable registry falls back to the saved decision. |
 | `--registry` | No | Registry host for `--jev`. Defaults to the project registry. |
 | `--summary-file` | No | File whose first 4 KiB are sent as the summary context. |
-| `--format` | No | `text` (default, deny message to stderr), `copilot-hook`, or `claude-hook` (JSON on stdout). Hook formats read the tool payload from stdin. |
+| `--format` | No | `text` (default, deny message to stderr), `copilot-hook`, `claude-hook`, `grok-hook`, or `antigravity-hook` (JSON on stdout). `grok-hook` and `antigravity-hook` write `{"decision":"deny","reason":...}` on deny, as the cli reference describes. Hook formats read the tool payload from stdin. |
 
 The command exits with `0` to allow a call, `2` to deny it, and `1` on an error.
 
@@ -122,7 +122,7 @@ Match the subagent tool name in the hook configuration.
 
     ```json
     {
-      "matcher": "^(task|runSubagent|Agent|Task)$",
+      "matcher": "task|skill",
       "command": "opendepot assembly route --assembly ./assembly.json --digest <sha> --root <root> --format copilot-hook"
     }
     ```
