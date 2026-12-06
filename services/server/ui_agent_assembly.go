@@ -438,7 +438,7 @@ var agentAssemblyHooks = map[string]agentAssemblyHook{
 }`,
 		payload: "The route reads the delegation target from tool_input.subagent_type and the skill file from tool_input.target_file.",
 		deny:    `{"decision": "deny", "reason": "..."}`,
-		trust:   "Run /hooks-trust in Grok, or start Grok with --trust, to trust the hook before it runs.",
+		trust:   "Run /hooks-trust in Grok to trust the hook before it runs.",
 		label:   "verified live (delegation and skill)",
 	},
 	agentassembly.TargetAntigravity: {
