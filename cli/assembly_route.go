@@ -57,12 +57,14 @@ type routeOptions struct {
 // payload, and which tool names delegate to a subagent or load a skill. delegation maps each delegation tool name to
 // the argument field that names its target. nestedCall reads the tool name and arguments from the toolCall object
 // when the payload has one. An empty caller field means the harness payload carries no agent identity, so the caller
-// is always the root. fileTool names the tool that reads a file, and fileArg the argument that holds its path; a read
-// of a SKILL.md under .agents/skills/<name>/ or .grok/skills/<name>/ is a skill invocation of <name>.
+// is always the root. callerID names the field that carries the agent id of a subagent payload; an id with no usable
+// caller field is denied. fileTool names the tool that reads a file, and fileArg the argument that holds its path; a
+// read of a SKILL.md under .agents/skills/<name>/ or .grok/skills/<name>/ is a skill invocation of <name>.
 type routeHarness struct {
 	tool       string
 	args       string
 	caller     string
+	callerID   string
 	nestedCall bool
 	delegation map[string]string
 	skill      string
@@ -80,7 +82,7 @@ var routeHarnesses = map[string]routeHarness{
 		skill:      "skill", skillArg: "skill",
 	},
 	routeFormatClaude: {
-		tool: "tool_name", args: "tool_input",
+		tool: "tool_name", args: "tool_input", caller: "agent_type", callerID: "agent_id",
 		delegation: map[string]string{"Task": "subagent_type", "Agent": "subagent_type", "collaborationspawn_agent": "agent_type"},
 		skill:      "Skill", skillArg: "skill",
 	},
@@ -327,14 +329,9 @@ func readRouteCall(in *bufio.Reader, format, root string) (routeCall, string) {
 		return routeCall{}, "hook payload names no tool"
 	}
 
-	caller := root
-	if v := payload[h.caller]; h.caller != "" && v != nil {
-		id, ok := v.(string)
-		if !ok || id == "" {
-			return routeCall{}, "hook payload agent identity is not a name"
-		}
-
-		caller = id
+	caller, reason := routeCaller(payload, h, root)
+	if reason != "" {
+		return routeCall{}, reason
 	}
 
 	targetArg, delegates := h.delegation[name]
@@ -355,7 +352,7 @@ func readRouteCall(in *bufio.Reader, format, root string) (routeCall, string) {
 		return routeCall{caller: caller, target: target, skill: true}, ""
 	case h.fileTool != "" && name == h.fileTool:
 		path, ok := args[h.fileArg].(string)
-		if !ok {
+		if !ok || path == "" {
 			return routeCall{}, fmt.Sprintf("hook payload for %q names no file path; the route fails closed", name)
 		}
 
@@ -370,6 +367,30 @@ func readRouteCall(in *bufio.Reader, format, root string) (routeCall, string) {
 	default:
 		return routeCall{pass: true}, ""
 	}
+}
+
+// routeCaller returns the caller that a hook payload names, or a reason to deny. A payload that names an agent type
+// is judged as that node. A payload with an agent id but no usable agent type is denied, so it is never judged as the
+// root. A payload with neither is a root call.
+func routeCaller(payload map[string]any, h routeHarness, root string) (string, string) {
+	if h.caller == "" {
+		return root, ""
+	}
+
+	if v := payload[h.caller]; v != nil {
+		id, ok := v.(string)
+		if !ok || id == "" {
+			return "", "hook payload agent identity is not a name"
+		}
+
+		return id, ""
+	}
+
+	if h.callerID != "" && payload[h.callerID] != nil {
+		return "", "hook payload has an agent id but no agent type; the route fails closed"
+	}
+
+	return root, ""
 }
 
 // routeToolCall returns the tool name and arguments that a hook payload carries. A harness that nests them under

@@ -507,6 +507,12 @@ func TestRouteHookPayloadDecisions(t *testing.T) {
 		ID: "rogue", Kind: agentassembly.KindAgent, Ref: agentassembly.Ref{Namespace: "acme", Name: "rogue", Version: "1.0.0"}, Label: "Rogue",
 	}, agentassembly.Node{
 		ID: "secrets", Kind: agentassembly.KindSkill, Ref: agentassembly.Ref{Namespace: "acme", Name: "secrets", Version: "1.0.0"}, Label: "Secrets",
+	}, agentassembly.Node{
+		ID: "helper", Kind: agentassembly.KindAgent, Ref: agentassembly.Ref{Namespace: "acme", Name: "helper", Version: "1.0.0"}, Label: "Helper",
+	})
+	doc.Links = append(doc.Links, agentassembly.Link{
+		ID: "worker-delegate-helper", From: routeWorker, To: "helper", Type: agentassembly.LinkDelegates,
+		Mode: agentassembly.ModeSubagent, Context: agentassembly.ContextSummary,
 	})
 
 	tests := []struct {
@@ -794,6 +800,114 @@ func TestRouteHookPayloadDecisions(t *testing.T) {
 			stdin:      `{"tool_name":"read_file","toolCall":{"name":"read_file","args":{"Path":"/work/.grok/skills/secrets/SKILL.md"}}}`,
 			wantCode:   routeExitAllow,
 			wantReason: []string{"fails closed"},
+		},
+		{
+			name:       "grok read_file with an empty target_file is denied",
+			format:     routeFormatGrok,
+			root:       routePlanner,
+			stdin:      `{"tool_name":"read_file","tool_input":{"target_file":""}}`,
+			wantCode:   routeExitAllow,
+			wantReason: []string{"fails closed"},
+		},
+		{
+			name:       "antigravity read_file with an empty path is denied",
+			format:     routeFormatAntigravity,
+			root:       routePlanner,
+			stdin:      `{"toolCall":{"name":"read_file","args":{"Path":""}}}`,
+			wantCode:   routeExitAllow,
+			wantReason: []string{"fails closed"},
+		},
+		{
+			name:     "claude root Agent call with no agent fields is judged from the root",
+			format:   routeFormatClaude,
+			root:     routePlanner,
+			stdin:    `{"tool_name":"Agent","tool_input":{"subagent_type":"worker","description":"d","prompt":"p"}}`,
+			wantCode: routeExitAllow,
+		},
+		{
+			name:     "claude subagent worker delegating to helper is judged from worker's links and allowed",
+			format:   routeFormatClaude,
+			root:     routePlanner,
+			stdin:    `{"tool_name":"Agent","agent_id":"agent-1","agent_type":"worker","tool_input":{"subagent_type":"helper","description":"d","prompt":"p"}}`,
+			wantCode: routeExitAllow,
+		},
+		{
+			name:       "claude subagent worker delegating to worker is denied when only the root declares it",
+			format:     routeFormatClaude,
+			root:       routePlanner,
+			stdin:      `{"tool_name":"Agent","agent_id":"agent-1","agent_type":"worker","tool_input":{"subagent_type":"worker","description":"d","prompt":"p"}}`,
+			wantCode:   routeExitAllow,
+			wantReason: []string{"no delegates or retry link is declared from"},
+		},
+		{
+			name:       "claude subagent with an agent id and no agent type is denied",
+			format:     routeFormatClaude,
+			root:       routePlanner,
+			stdin:      `{"tool_name":"Agent","agent_id":"agent-1","tool_input":{"subagent_type":"worker","description":"d","prompt":"p"}}`,
+			wantCode:   routeExitAllow,
+			wantReason: []string{"agent id but no agent type"},
+		},
+		{
+			name:       "claude subagent with an empty agent type is denied",
+			format:     routeFormatClaude,
+			root:       routePlanner,
+			stdin:      `{"tool_name":"Agent","agent_id":"agent-1","agent_type":"","tool_input":{"subagent_type":"worker","description":"d","prompt":"p"}}`,
+			wantCode:   routeExitAllow,
+			wantReason: []string{"not a name"},
+		},
+		{
+			name:       "claude subagent with a non-string agent type is denied",
+			format:     routeFormatClaude,
+			root:       routePlanner,
+			stdin:      `{"tool_name":"Agent","agent_id":"agent-1","agent_type":7,"tool_input":{"subagent_type":"worker","description":"d","prompt":"p"}}`,
+			wantCode:   routeExitAllow,
+			wantReason: []string{"not a name"},
+		},
+		{
+			name:       "claude subagent not in the graph is denied and never judged as the root",
+			format:     routeFormatClaude,
+			root:       routePlanner,
+			stdin:      `{"tool_name":"Agent","agent_id":"agent-1","agent_type":"stranger","tool_input":{"subagent_type":"worker","description":"d","prompt":"p"}}`,
+			wantCode:   routeExitAllow,
+			wantReason: []string{"stranger", "is not in the assembly"},
+		},
+		{
+			name:       "claude subagent worker reading an undeclared skill is denied and names the caller",
+			format:     routeFormatClaude,
+			root:       routePlanner,
+			stdin:      `{"tool_name":"Skill","agent_id":"agent-1","agent_type":"worker","tool_input":{"skill":"notes"}}`,
+			wantCode:   routeExitAllow,
+			wantReason: []string{"no uses link is declared from", "worker"},
+		},
+		{
+			name:     "codex root collaborationspawn_agent with no agent fields is judged from the root",
+			format:   routeFormatClaude,
+			root:     routePlanner,
+			stdin:    `{"tool_name":"collaborationspawn_agent","tool_input":{"agent_type":"worker","message":"p"}}`,
+			wantCode: routeExitAllow,
+		},
+		{
+			name:     "codex subagent worker delegating to helper is judged from worker's links and allowed",
+			format:   routeFormatClaude,
+			root:     routePlanner,
+			stdin:    `{"tool_name":"collaborationspawn_agent","agent_id":"thread-1","agent_type":"worker","tool_input":{"agent_type":"helper","message":"p"}}`,
+			wantCode: routeExitAllow,
+		},
+		{
+			name:       "codex subagent worker delegating to worker is denied when only the root declares it",
+			format:     routeFormatClaude,
+			root:       routePlanner,
+			stdin:      `{"tool_name":"collaborationspawn_agent","agent_id":"thread-1","agent_type":"worker","tool_input":{"agent_type":"worker","message":"p"}}`,
+			wantCode:   routeExitAllow,
+			wantReason: []string{"no delegates or retry link is declared from"},
+		},
+		{
+			name:       "codex subagent with an agent id and no agent type is denied",
+			format:     routeFormatClaude,
+			root:       routePlanner,
+			stdin:      `{"tool_name":"collaborationspawn_agent","agent_id":"thread-1","tool_input":{"agent_type":"worker","message":"p"}}`,
+			wantCode:   routeExitAllow,
+			wantReason: []string{"agent id but no agent type"},
 		},
 	}
 
