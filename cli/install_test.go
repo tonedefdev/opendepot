@@ -405,6 +405,39 @@ func TestInstallEntryRefusesLocallyEditedSkillWithoutForce(t *testing.T) {
 	}
 }
 
+func TestInstallEntryRefusesUnrecordedFileWithoutForce(t *testing.T) {
+	project := t.TempDir()
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "reviewer.md"), []byte("staged\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	rel := filepath.Join("agents", "reviewer.md")
+	if err := os.MkdirAll(filepath.Join(project, "agents"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(project, rel), []byte("unrecorded\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	s := &stagedEntry{entry: entry{kind: kindAgent}, pkgName: "reviewer", root: src}
+	a := &app{dir: project}
+	err := a.installEntry(s, installTarget{label: "copilot", path: rel}, "", false)
+	if err == nil || !strings.Contains(err.Error(), rel) {
+		t.Fatalf("installEntry() without --force did not refuse the unrecorded file: %v", err)
+	}
+
+	got, err := os.ReadFile(filepath.Join(project, rel))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if string(got) != "unrecorded\n" {
+		t.Fatalf("installEntry() overwrote the unrecorded file without --force: %q", got)
+	}
+}
+
 func TestInstallEntryOverwritesLocallyEditedSkillWithForce(t *testing.T) {
 	project := t.TempDir()
 	recordedHash, err := installedSkillHash(t, project, "recorded\n")
