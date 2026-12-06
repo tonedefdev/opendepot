@@ -1,6 +1,6 @@
 # Agent Hooks by Harness
 
-OpenDepot writes a project hook for each harness that has an assembly `hook` block. The hook runs `opendepot assembly route` before a gated tool call, and the route denies calls that the assembly does not allow. This page lists, for each harness, the hook file, its format, its event, its matcher, the handler command, and the trust step that the harness requires before the hook runs.
+OpenDepot writes a project hook for each harness that has an assembly `hook` block. The hook runs `opendepot assembly route` before a gated tool call, and the route denies calls that the assembly does not allow. The route hook gates only the delegation and skill-read tools that each section lists, so Bash and Shell tool calls are not gated by the route hook. `opendepot verify` does not check hook registrations, so it does not report a hook that a harness failed to load or did not trust. This page lists, for each harness, the hook file, its format, its event, its matcher, the handler command, and the trust step that the harness requires before the hook runs.
 
 The handler command has this shape. The `--assembly` path is relative to the directory the harness runs the hook from, and `--digest` and `--root` come from the exported assembly:
 
@@ -47,6 +47,7 @@ These facts come from the hook writers in `cli/hooks_*.go` and the Release 0.13.
 - **Matcher:** `spawn_subagent|read_file`.
 - **Handler command:** the route command above, with `--format grok-hook`, run from the project root.
 - **Trust:** Grok does not load project hooks until the project is trusted. Run `/hooks-trust` in Grok, or start it with `--trust`. Trust is stored in `~/.grok/trusted_folders.toml`, which OpenDepot never writes. Whether headless `-p` runs project hooks without trust is unverified.
+- **Caller identity:** a Grok subagent call is identified by the top-level `subagentType` on the hook payload, which holds the subagent's name. A root call has no `subagentType`. A `subagentType` that is present but is not a non-empty string denies. A subagent's `spawn_subagent` and `read_file` calls are judged from that subagent's links. Nested spawns require `GROK_SUBAGENTS_MAX_DEPTH` above its default of 1.
 
 ## Antigravity CLI (agy)
 
@@ -56,3 +57,4 @@ These facts come from the hook writers in `cli/hooks_*.go` and the Release 0.13.
 - **Matcher:** `invoke_subagent|read_file`.
 - **Handler command:** the route command above, with `--format antigravity-hook`. The hook runs from `.agents/`, so the assembly path in the command is `../assembly.json`.
 - **Trust:** the trust model is unverified. Headless `agy -p` soft-denies and exits 0 with a stderr notice. Exit-2 behavior is unverified.
+- **Caller identity:** a payload whose `conversationId` differs from its `rootConversationId` comes from a subagent. This harness does not send a reliable subagent identity, so OpenDepot denies `invoke_subagent` and `read_file` calls made from a subagent. Declared delegation from the root still works. A subagent's own skill reads are blocked. This is a known limit of the current harness, not a permanent one.
