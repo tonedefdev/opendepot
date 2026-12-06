@@ -151,7 +151,7 @@ func (a *app) runAssemblyRoute(ctx context.Context, opts routeOptions) (int, err
 	}
 
 	if decision.LinkType == agentassembly.LinkRetry {
-		if err := a.saveRouteState(opts.state, state.Apply(decision)); err != nil {
+		if err := saveRouteState(opts.state, state.Apply(decision)); err != nil {
 			return routeExitError, err
 		}
 	}
@@ -332,19 +332,42 @@ func loadRouteState(path string) (agentassembly.RouteState, error) {
 	return state, nil
 }
 
+// refuseSymlinkedPath refuses path when an existing component of it, or of its parent, is a symlink.
+// The entry directly under the root is exempt because system aliases such as macOS /var and /tmp are
+// symlinks that only root can create.
+func refuseSymlinkedPath(path string) error {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+
+	for cur := abs; filepath.Dir(cur) != cur && filepath.Dir(cur) != string(filepath.Separator); cur = filepath.Dir(cur) {
+		info, err := os.Lstat(cur)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+
+		if err != nil {
+			return err
+		}
+
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refusing to follow symlink %s", cur)
+		}
+	}
+
+	return nil
+}
+
 // saveRouteState writes the retry counters, creating the parent directory when needed.
-func (a *app) saveRouteState(path string, state agentassembly.RouteState) error {
+func saveRouteState(path string, state agentassembly.RouteState) error {
 	raw, err := json.MarshalIndent(state, "", "  ")
 	if err != nil {
 		return fmt.Errorf("assembly route: encode state: %w", err)
 	}
 
-	if err := a.ensureNoSymlinks(path); err != nil {
+	if err := refuseSymlinkedPath(path); err != nil {
 		return fmt.Errorf("assembly route: state path: %w", err)
-	}
-
-	if err := a.ensureNoSymlinks(filepath.Dir(path)); err != nil {
-		return fmt.Errorf("assembly route: state directory: %w", err)
 	}
 
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

@@ -83,13 +83,11 @@ func routeApp(t *testing.T) *app {
 
 func routeOpts(t *testing.T, assembly, from, to string) routeOptions {
 	t.Helper()
-	home := t.TempDir()
-	t.Setenv("HOME", home)
 	return routeOptions{
 		assembly: assembly,
 		from:     from,
 		to:       to,
-		state:    filepath.Join(home, "state", "assembly-state.json"),
+		state:    filepath.Join(t.TempDir(), "state", "assembly-state.json"),
 		format:   routeFormatText,
 	}
 }
@@ -117,7 +115,6 @@ func TestRouteAllowsEmptyDigestForText(t *testing.T) {
 }
 
 func TestRouteRefusesSymlinkedStateDirectory(t *testing.T) {
-	a := routeApp(t)
 	opts := routeOpts(t, writeAssembly(t, routeDoc()), routePlanner, routeWorker)
 	target := t.TempDir()
 	if err := os.MkdirAll(filepath.Dir(filepath.Dir(opts.state)), 0o755); err != nil {
@@ -128,7 +125,7 @@ func TestRouteRefusesSymlinkedStateDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := a.saveRouteState(opts.state, agentassembly.RouteState{}); err == nil {
+	if err := saveRouteState(opts.state, agentassembly.RouteState{}); err == nil {
 		t.Fatal("expected symlinked state directory to be refused")
 	}
 
