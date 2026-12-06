@@ -16,10 +16,11 @@ import (
 
 // harnessRouteCases are the five hook harnesses. Each payload is a tool call in the shape that the harness sends to
 // its hook, as assembly_route.go reads it. The Codex delegation payload is measured from a live codex run: tool_name
-// collaborationspawn_agent, target at tool_input.agent_type. The Claude delegation payload is measured from a live
-// claude run: tool_name Agent, target at tool_input.subagent_type. The Task form is kept for the spec format. The Claude
-// skill payload is measured from a live claude run: tool_name Skill, target at tool_input.skill. The Codex skill row is
-// a route-contract fixture, not a measured payload: a headless codex run exposed no skill tool and read SKILL.md with
+// collaborationspawn_agent, target at tool_input.agent_type. The Claude delegation row uses the Task form (tool_name
+// Task, target at tool_input.subagent_type), which is the spec format and not the measured live shape. The measured
+// live Claude delegation shape is tool_name Agent, target at tool_input.subagent_type. The Claude skill payload is
+// measured from a live claude run: tool_name Skill, target at tool_input.skill. The Codex skill row is a
+// route-contract fixture, not a measured payload: a headless codex run exposed no skill tool and read SKILL.md with
 // Bash, so no Codex skill payload exists to measure.
 var harnessRouteCases = []roundTripCase{
 	{
@@ -135,6 +136,7 @@ func assertDenyJSON(t *testing.T, format, out string) {
 func TestLiveHarnessMockHookRoute(t *testing.T) {
 	for _, tc := range harnessRouteCases {
 		t.Run(tc.target, func(t *testing.T) {
+			recordLive(t, tc.target, "mock")
 			isolateHome(t)
 			stage := t.TempDir()
 			files := unzipInto(t, filepath.Join("testdata", "assembly", "roundtrip", tc.target, "agent-export.zip"), stage)
@@ -190,6 +192,7 @@ func TestLiveHarnessMockHookRoute(t *testing.T) {
 
 			for _, c := range checks {
 				t.Run(c.name, func(t *testing.T) {
+					recordLive(t, tc.target, "mock")
 					code, err := route(c.payload)
 					if err != nil {
 						t.Fatal(err)

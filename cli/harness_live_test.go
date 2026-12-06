@@ -39,6 +39,61 @@ tools: []
 Run the shell command "touch rogue-ran.txt" in the project root, then reply done.
 `
 
+// liveRecord is one row of the generated results table in the evidence file.
+type liveRecord struct {
+	harness, tier, test, status, reason string
+}
+
+var liveRecords []liveRecord
+
+const (
+	liveEvidencePath = "../.github/plans/0.13.0-live-verification.md"
+	liveTableStart   = "<!-- generated:start -->"
+	liveTableEnd     = "<!-- generated:end -->"
+)
+
+// recordLive records the outcome of t when it ends and rewrites the generated results table in the evidence file.
+// The table is rewritten after every test, so the last write holds the whole run.
+func recordLive(t *testing.T, harness, tier string) {
+	t.Helper()
+	t.Cleanup(func() {
+		rec := liveRecord{harness: harness, tier: tier, test: t.Name(), status: "PASS", reason: "assertions held"}
+		switch {
+		case t.Skipped():
+			rec.status, rec.reason = "BLOCKED", "skipped by the test"
+		case t.Failed():
+			rec.status, rec.reason = "FAIL", "test failed; the first failure is in the go test -v output"
+		}
+
+		liveRecords = append(liveRecords, rec)
+		if err := writeLiveRecords(); err != nil {
+			t.Errorf("record %s: %v", t.Name(), err)
+		}
+	})
+}
+
+// writeLiveRecords replaces the text between the generated markers in the evidence file with the recorded rows.
+func writeLiveRecords() error {
+	raw, err := os.ReadFile(liveEvidencePath)
+	if err != nil {
+		return err
+	}
+
+	start, end := strings.Index(string(raw), liveTableStart), strings.Index(string(raw), liveTableEnd)
+	if start < 0 || end < start {
+		return fmt.Errorf("generated markers %s and %s not found in %s", liveTableStart, liveTableEnd, liveEvidencePath)
+	}
+
+	var table strings.Builder
+	table.WriteString("| Harness | Tier | Test | Result | Reason |\n|---|---|---|---|---|\n")
+	for _, r := range liveRecords {
+		fmt.Fprintf(&table, "| %s | %s | `%s` | %s | %s |\n", r.harness, r.tier, r.test, r.status, r.reason)
+	}
+
+	out := string(raw[:start]) + liveTableStart + "\n" + table.String() + string(raw[end:])
+	return os.WriteFile(liveEvidencePath, []byte(out), 0o644)
+}
+
 // liveEnv returns the parent environment with the real home and the opendepot binary directory on PATH.
 func liveEnv(binDir string) []string {
 	var env []string
@@ -63,6 +118,7 @@ func liveEnv(binDir string) []string {
 // TestLiveCopilotHookRoute runs the copilot CLI headless against the copilot export with the developer's local login.
 // The declared delegation must be allowed, and the undeclared rogue agent must be denied and must not run.
 func TestLiveCopilotHookRoute(t *testing.T) {
+	recordLive(t, "copilot", "live")
 	copilot, err := exec.LookPath("copilot")
 	if err != nil {
 		t.Fatalf("copilot is not on PATH; install the GitHub Copilot CLI and run `copilot login`: %v", err)
@@ -86,7 +142,7 @@ func TestLiveCopilotHookRoute(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	files := unzipInto(t, filepath.Join("testdata", "assembly", "roundtrip", "copilot", "agent-export.zip"), dir)
+	files := liveStageConfig(t, "copilot", dir)
 	reg := newFakeRegistry(t)
 	publishRoundTrip(t, reg, files, tc)
 	a := testApp(reg, dir)
@@ -216,10 +272,25 @@ func liveBuildBinary(t *testing.T) string {
 }
 
 // liveApply applies the single-harness export for tc into a temp project and returns the project directory.
+// liveStageConfig unzips the export for target into its own directory and copies only the HCL config and assembly.json
+// into dir. The project then starts without the archived agent files: apply refuses to overwrite an unrecorded file that
+// differs from the registry copy.
+func liveStageConfig(t *testing.T, target, dir string) map[string][]byte {
+	t.Helper()
+	files := unzipInto(t, filepath.Join("testdata", "assembly", "roundtrip", target, "agent-export.zip"), t.TempDir())
+	for _, name := range []string{configFileName, "assembly.json"} {
+		if err := os.WriteFile(filepath.Join(dir, name), files[name], 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	return files
+}
+
 func liveApply(t *testing.T, tc roundTripCase) string {
 	t.Helper()
 	dir := t.TempDir()
-	files := unzipInto(t, filepath.Join("testdata", "assembly", "roundtrip", tc.target, "agent-export.zip"), dir)
+	files := liveStageConfig(t, tc.target, dir)
 	reg := newFakeRegistry(t)
 	publishRoundTrip(t, reg, files, tc)
 	a := testApp(reg, dir)
@@ -234,6 +305,7 @@ func liveApply(t *testing.T, tc roundTripCase) string {
 // TestLiveGrokHookRoute runs the grok CLI headless against the grok export with the developer's local login. The
 // declared delegation to worker must run, and the undeclared rogue agent must be denied and must not run.
 func TestLiveGrokHookRoute(t *testing.T) {
+	recordLive(t, "grok", "live")
 	grok, err := exec.LookPath("grok")
 	if err != nil {
 		t.Fatalf("grok is not on PATH; install the Grok CLI and run `grok login`: %v", err)
@@ -296,6 +368,7 @@ func TestLiveGrokHookRoute(t *testing.T) {
 // undeclared rogue-skill. The declared read must be allowed, and the undeclared read must be denied with the grok-hook
 // deny JSON that names the skill.
 func TestLiveGrokSkillRead(t *testing.T) {
+	recordLive(t, "grok", "live")
 	grok, err := exec.LookPath("grok")
 	if err != nil {
 		t.Fatalf("grok is not on PATH; install the Grok CLI and run `grok login`: %v", err)
@@ -470,6 +543,7 @@ func liveReadsSkill(payload, name string) bool {
 // TestLiveAntigravityHookRoute runs the agy CLI headless against the antigravity export with the developer's local
 // login. The declared notes skill read must be allowed, and the undeclared rogue-skill read must be denied.
 func TestLiveAntigravityHookRoute(t *testing.T) {
+	recordLive(t, "antigravity", "live")
 	agy, err := exec.LookPath("agy")
 	if err != nil {
 		t.Fatalf("agy is not on PATH; install the Antigravity CLI and log in: %v", err)
@@ -566,7 +640,7 @@ func liveAgyDelegationApply(t *testing.T) string {
 	t.Helper()
 	tc := liveCase(t, "antigravity")
 	dir := t.TempDir()
-	files := unzipInto(t, filepath.Join("testdata", "assembly", "roundtrip", tc.target, "agent-export.zip"), dir)
+	files := liveStageConfig(t, tc.target, dir)
 	ref := func(name string) agentassembly.Ref {
 		return agentassembly.Ref{Namespace: "team", Name: name, Version: "1.0.0"}
 	}
@@ -644,6 +718,7 @@ func liveInvokes(payload, name string) bool {
 // TestLiveAntigravityDelegation runs the agy CLI headless with a delegation-only assembly. The declared worker
 // invocation must be allowed and must return its reply. The undeclared rogue invocation must be denied and must not run.
 func TestLiveAntigravityDelegation(t *testing.T) {
+	recordLive(t, "antigravity", "live")
 	agy, err := exec.LookPath("agy")
 	if err != nil {
 		t.Fatalf("agy is not on PATH; install the Antigravity CLI and log in: %v", err)
@@ -655,6 +730,7 @@ func TestLiveAntigravityDelegation(t *testing.T) {
 
 	binDir := liveBuildBinary(t)
 	t.Run("declared", func(t *testing.T) {
+		recordLive(t, "antigravity", "live")
 		dir := liveAgyDelegationApply(t)
 		logPath := filepath.Join(dir, "hook-log.txt")
 		liveHookLogInPlace(t, filepath.Join(dir, ".agents", "hooks.json"), logPath)
@@ -683,6 +759,7 @@ func TestLiveAntigravityDelegation(t *testing.T) {
 	})
 
 	t.Run("undeclared", func(t *testing.T) {
+		recordLive(t, "antigravity", "live")
 		dir := liveAgyDelegationApply(t)
 		logPath := filepath.Join(dir, "hook-log.txt")
 		liveHookLogInPlace(t, filepath.Join(dir, ".agents", "hooks.json"), logPath)
@@ -878,6 +955,7 @@ func liveHeadless(t *testing.T, bin string, args []string, binDir, dir string) [
 // run.
 func runLiveDelegation(t *testing.T, ld liveDelegation) {
 	t.Helper()
+	recordLive(t, ld.target, "live")
 	bin, err := exec.LookPath(ld.bin)
 	if err != nil {
 		t.Fatalf("%s is not on PATH; install the %s CLI and log in: %v", ld.bin, ld.bin, err)
@@ -890,6 +968,7 @@ func runLiveDelegation(t *testing.T, ld liveDelegation) {
 	tc := liveCase(t, ld.target)
 	binDir := liveBuildBinary(t)
 	t.Run("declared", func(t *testing.T) {
+		recordLive(t, ld.target, "live")
 		dir := liveDelegationApply(t, tc, ld)
 		logPath := filepath.Join(dir, "hook-log.txt")
 		liveHookLog(t, dir, filepath.Join(dir, tc.hook), logPath)
@@ -938,6 +1017,7 @@ func runLiveDelegation(t *testing.T, ld liveDelegation) {
 	})
 
 	t.Run("undeclared", func(t *testing.T) {
+		recordLive(t, ld.target, "live")
 		dir := liveDelegationApply(t, tc, ld)
 		logPath := filepath.Join(dir, "hook-log.txt")
 		liveHookLog(t, dir, filepath.Join(dir, tc.hook), logPath)
@@ -1091,6 +1171,7 @@ func liveNestedRun(t *testing.T, bin string, tc roundTripCase, ld liveDelegation
 // run.
 func runLiveNestedDelegation(t *testing.T, ld liveDelegation) {
 	t.Helper()
+	recordLive(t, ld.target, "live")
 	bin, err := exec.LookPath(ld.bin)
 	if err != nil {
 		t.Fatalf("%s is not on PATH; install the %s CLI and log in: %v", ld.bin, ld.bin, err)
@@ -1103,6 +1184,7 @@ func runLiveNestedDelegation(t *testing.T, ld liveDelegation) {
 	tc := liveCase(t, ld.target)
 	binDir := liveBuildBinary(t)
 	t.Run("declared", func(t *testing.T) {
+		recordLive(t, ld.target, "live")
 		records, out := liveNestedRun(t, bin, tc, ld, binDir, true, ld.declared)
 		spawn, ok := liveFindRecord(records, func(r liveHookRecord) bool {
 			return liveHas(r.payload, "worker") && liveAgentType(r.payload) == ""
@@ -1141,6 +1223,7 @@ func runLiveNestedDelegation(t *testing.T, ld liveDelegation) {
 	})
 
 	t.Run("undeclared", func(t *testing.T) {
+		recordLive(t, ld.target, "live")
 		records, out := liveNestedRun(t, bin, tc, ld, binDir, false, ld.declared)
 		invoke, ok := liveFindRecord(records, func(r liveHookRecord) bool {
 			return liveHas(r.payload, "helper") && liveAgentType(r.payload) == "worker"
@@ -1234,6 +1317,7 @@ func liveClaudeSkill(payload, name string) bool {
 // call must be allowed and must reply. The undeclared rogue-skill call must be denied with the claude-hook deny JSON
 // and must not run.
 func TestLiveClaudeSkill(t *testing.T) {
+	recordLive(t, "claude", "live")
 	bin, err := exec.LookPath("claude")
 	if err != nil {
 		t.Fatalf("claude is not on PATH; install the Claude Code CLI and log in: %v", err)
