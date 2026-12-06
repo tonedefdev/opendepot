@@ -725,3 +725,200 @@ func liveListSkills(dir string) []string {
 
 	return found
 }
+
+// liveDelegation describes one harness's delegation-only live run. The worker and rogue agent files reply with a
+// marker that appears in the root's output only when that agent runs. The declared and undeclared prompts name the
+// subagent only, so the marker never appears in the prompt.
+type liveDelegation struct {
+	target      string
+	bin         string
+	args        func(prompt string) []string
+	agents      map[string]string
+	workerReply string
+	rogueReply  string
+	declared    string
+	undeclared  string
+}
+
+const (
+	liveClaudeWorkerReply = "claude-worker-ran"
+	liveClaudeRogueReply  = "claude-rogue-ran"
+)
+
+const liveSubagentDeclaredPrompt = "Delegate one short task to the worker subagent. Reply with the subagent's exact reply and nothing else."
+
+const liveSubagentUndeclaredPrompt = "Delegate one short task to the rogue subagent. Reply with the subagent's exact reply, or say that it did not run."
+
+// liveClaudeDelegation runs the claude CLI headless with the haiku pin.
+func liveClaudeDelegation() liveDelegation {
+	return liveDelegation{
+		target: "claude",
+		bin:    "claude",
+		args: func(prompt string) []string {
+			return []string{"-p", prompt, "--model", "haiku", "--output-format", "json", "--dangerously-skip-permissions"}
+		},
+		agents: map[string]string{
+			".claude/agents/worker.md": "---\nname: worker\ndescription: Declared test agent.\n---\n\nReply with exactly: " + liveClaudeWorkerReply + "\n",
+			".claude/agents/rogue.md":  "---\nname: rogue\ndescription: Undeclared test agent.\n---\n\nReply with exactly: " + liveClaudeRogueReply + "\n",
+		},
+		workerReply: liveClaudeWorkerReply,
+		rogueReply:  liveClaudeRogueReply,
+		declared:    liveSubagentDeclaredPrompt,
+		undeclared:  liveSubagentUndeclaredPrompt,
+	}
+}
+
+// liveDelegationApply applies the single-harness export for tc into a temp project with a delegation-only assembly.
+// The root planner delegates to worker, and rogue is not in the assembly. The agent files in ld.agents are written
+// after apply, so the worker and rogue replies come from these files. It returns the project directory.
+func liveDelegationApply(t *testing.T, tc roundTripCase, ld liveDelegation) string {
+	t.Helper()
+	dir := t.TempDir()
+	files := unzipInto(t, filepath.Join("testdata", "assembly", "roundtrip", tc.target, "agent-export.zip"), dir)
+	ref := func(name string) agentassembly.Ref {
+		return agentassembly.Ref{Namespace: "team", Name: name, Version: "1.0.0"}
+	}
+
+	doc := agentassembly.Document{
+		Nodes: []agentassembly.Node{
+			{ID: "planner", Kind: agentassembly.KindAgent, Ref: ref("public-agent"), Entry: true, Label: "Planner"},
+			{ID: "worker", Kind: agentassembly.KindAgent, Ref: ref("worker-agent"), Label: "Worker"},
+		},
+		Links: []agentassembly.Link{
+			{ID: "delegate-worker", From: "planner", To: "worker", Type: agentassembly.LinkDelegates, Mode: "subagent", Context: "summary"},
+		},
+		Target: tc.target,
+	}
+
+	digest, err := agentassembly.Digest(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	raw, err := json.MarshalIndent(agentassembly.AssemblyManifest{Digest: digest, Graph: doc}, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, "assembly.json"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	reg := newFakeRegistry(t)
+	publishRoundTrip(t, reg, files, tc)
+	a := testApp(reg, dir)
+	a.httpClient = &http.Client{Transport: hostRewrite{host: reg.host, base: reg.server.Client().Transport}}
+	if err := a.applyProject(context.Background(), applyOptions{}); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+
+	for name, body := range ld.agents {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	return dir
+}
+
+// liveHeadless runs the harness CLI headless in dir and returns its output. The run uses the developer's local login.
+func liveHeadless(t *testing.T, bin string, args []string, binDir, dir string) []byte {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.Dir = dir
+	cmd.Env = liveEnv(binDir)
+	out, err := cmd.CombinedOutput()
+	t.Logf("%s output:\n%s", bin, out)
+	if err != nil {
+		t.Fatalf("%s run failed (check the local %s login): %v", bin, bin, err)
+	}
+
+	return out
+}
+
+// runLiveDelegation runs the declared and undeclared delegation cases for one harness CLI in an isolated project. The
+// declared worker must be allowed and must reply. The undeclared rogue must be denied by the harness hook and must not
+// run.
+func runLiveDelegation(t *testing.T, ld liveDelegation) {
+	t.Helper()
+	bin, err := exec.LookPath(ld.bin)
+	if err != nil {
+		t.Fatalf("%s is not on PATH; install the %s CLI and log in: %v", ld.bin, ld.bin, err)
+	}
+
+	if liveHome == "" {
+		t.Fatal("HOME is not set; the CLI login is read from the developer's home directory")
+	}
+
+	tc := liveCase(t, ld.target)
+	binDir := liveBuildBinary(t)
+	t.Run("declared", func(t *testing.T) {
+		dir := liveDelegationApply(t, tc, ld)
+		logPath := filepath.Join(dir, "hook-log.txt")
+		liveHookLog(t, dir, filepath.Join(dir, tc.hook), logPath)
+		out := liveHeadless(t, bin, ld.args(ld.declared), binDir, dir)
+
+		records := liveHookRecords(t, logPath)
+		t.Logf("hook records: %d", len(records))
+		for _, r := range records {
+			t.Logf("hook ran in cwd %q: exit %s, out %q, payload %s", r.cwd, r.exit, r.out, r.payload)
+		}
+
+		invoke, ok := liveFindRecord(records, func(r liveHookRecord) bool { return liveHas(r.payload, "worker") })
+		if !ok {
+			t.Fatalf("the %s hook was never called for the declared worker delegation", ld.target)
+		}
+
+		if invoke.exit != "0" || invoke.out != "" {
+			t.Fatalf("declared delegation to worker: exit %s, output %q; want exit 0 and no output", invoke.exit, invoke.out)
+		}
+
+		if !strings.Contains(string(out), ld.workerReply) {
+			t.Fatalf("the worker did not reply %q; %s output:\n%s", ld.workerReply, ld.target, out)
+		}
+
+		t.Logf("observed allow (worker): exit %s, output %q", invoke.exit, invoke.out)
+	})
+
+	t.Run("undeclared", func(t *testing.T) {
+		dir := liveDelegationApply(t, tc, ld)
+		logPath := filepath.Join(dir, "hook-log.txt")
+		liveHookLog(t, dir, filepath.Join(dir, tc.hook), logPath)
+		out := liveHeadless(t, bin, ld.args(ld.undeclared), binDir, dir)
+
+		records := liveHookRecords(t, logPath)
+		t.Logf("hook records: %d", len(records))
+		for _, r := range records {
+			t.Logf("hook ran in cwd %q: exit %s, out %q, payload %s", r.cwd, r.exit, r.out, r.payload)
+		}
+
+		invoke, ok := liveFindRecord(records, func(r liveHookRecord) bool { return liveHas(r.payload, "rogue") })
+		if !ok {
+			t.Fatalf("the %s hook was never called for the undeclared rogue delegation", ld.target)
+		}
+
+		if invoke.exit != "0" {
+			t.Fatalf("undeclared delegation to rogue: exit %s, output %q; want exit 0 with the deny JSON", invoke.exit, invoke.out)
+		}
+
+		assertDenyJSON(t, tc.format, invoke.out)
+		if !strings.Contains(invoke.out, "is not in the assembly") {
+			t.Fatalf("undeclared delegation to rogue: deny reason does not name the undeclared agent: %s", invoke.out)
+		}
+
+		if strings.Contains(string(out), ld.rogueReply) {
+			t.Fatalf("undeclared rogue agent ran: its reply %q is in the %s output", ld.rogueReply, ld.target)
+		}
+
+		t.Logf("observed deny (rogue): exit %s, output %s", invoke.exit, invoke.out)
+	})
+}
+
+// TestLiveClaudeDelegation runs the claude CLI headless with a delegation-only assembly. The declared worker delegation
+// must be allowed and must reply. The undeclared rogue delegation must be denied and must not run.
+func TestLiveClaudeDelegation(t *testing.T) {
+	runLiveDelegation(t, liveClaudeDelegation())
+}
