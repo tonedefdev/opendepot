@@ -608,6 +608,21 @@ func TestRouteHookPayloadDecisions(t *testing.T) {
 			wantReason: []string{"rogue"},
 		},
 		{
+			name:     "codex declared collaborationspawn_agent delegation from root is allowed",
+			format:   routeFormatClaude,
+			root:     routePlanner,
+			stdin:    `{"tool_name":"collaborationspawn_agent","tool_input":{"agent_type":"worker","message":"p"}}`,
+			wantCode: routeExitAllow,
+		},
+		{
+			name:       "codex undeclared collaborationspawn_agent delegation is denied",
+			format:     routeFormatClaude,
+			root:       routePlanner,
+			stdin:      `{"tool_name":"collaborationspawn_agent","tool_input":{"agent_type":"rogue","message":"p"}}`,
+			wantCode:   routeExitAllow,
+			wantReason: []string{"rogue", "planner"},
+		},
+		{
 			name:     "claude declared Skill via uses is allowed",
 			format:   routeFormatClaude,
 			root:     routePlanner,

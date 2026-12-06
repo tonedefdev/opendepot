@@ -81,7 +81,7 @@ var routeHarnesses = map[string]routeHarness{
 	},
 	routeFormatClaude: {
 		tool: "tool_name", args: "tool_input",
-		delegation: map[string]string{"Task": "subagent_type", "Agent": "subagent_type"},
+		delegation: map[string]string{"Task": "subagent_type", "Agent": "subagent_type", "collaborationspawn_agent": "agent_type"},
 		skill:      "Skill", skillArg: "skill",
 	},
 	routeFormatGrok: {
