@@ -71,7 +71,7 @@ If no approved item fits the task, say so in your reply and continue with your o
 | `opendepot describe mcpserver <namespace/name>` | Show details for one MCP server. Use `--registry` to choose a host. |
 | `opendepot validate [path]` | Check a local skill or agent source before you publish it. |
 | `opendepot verify` | Check that installed items still match the lock file. Read-only and does not use the network. |
-| `opendepot assembly route` | Check a hand-off between assembly nodes. Exit 0 allows, 2 denies. Delegation hooks call it. Do not run it yourself unless a person or an assembly asks you to. |
+| `opendepot assembly route` | Check a hand-off between assembly nodes. Text format exits 0 allows, 2 denies. Hook formats write JSON and exit 0. Delegation hooks call it. Do not run it yourself unless a person or an assembly asks you to. |
 
 ### Flags for `apply` and `plan`
 

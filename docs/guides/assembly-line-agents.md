@@ -104,7 +104,7 @@ opendepot assembly route \
 | Flag | Required | Description |
 |------|----------|-------------|
 | `--assembly` | Yes | Path to the exported assembly. |
-| `--digest` | No | Assembly digest recorded at apply. A different digest denies the call with reason `digest_mismatch`. An empty value skips the check. |
+| `--digest` | No | Assembly digest recorded at apply. A different digest denies the call with reason `digest_mismatch`. An empty value skips the check for `text`. A hook format requires a non-empty digest and denies when it is empty. |
 | `--root` | No | Entry agent ID. The caller when the hook payload has no agent identity. |
 | `--state` | No | Path to the retry counter state file. |
 | `--jev` | No | Asks the registry for a live stop-retrying decision. An unreachable registry falls back to the saved decision. |
@@ -112,7 +112,7 @@ opendepot assembly route \
 | `--summary-file` | No | File whose first 4 KiB are sent as the summary context. |
 | `--format` | No | `text` (default, deny message to stderr), `copilot-hook`, `claude-hook`, `grok-hook`, or `antigravity-hook` (JSON on stdout). `grok-hook` and `antigravity-hook` write `{"decision":"deny","reason":...}` on deny, as the cli reference describes. Hook formats read the tool payload from stdin. |
 
-The command exits with `0` to allow a call, `2` to deny it, and `1` on an error.
+The `text` format exits with `0` to allow a call, `2` to deny it, and `1` on an error. Hook formats exit with `0` for both allow and deny, and write the decision as JSON on standard output.
 
 ### Hook matchers
 
