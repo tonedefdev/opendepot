@@ -356,9 +356,23 @@ type liveHookRecord struct {
 	exit    string
 }
 
-// liveHookLog rewrites the opendepot route command in the temp project's hook file so that each invocation appends
-// its stdin, stdout, and exit code to logPath. The route decision is unchanged. The repo is never touched.
+// liveHookLog rewrites the opendepot route command in the temp project's hook file so that each invocation runs from
+// projectDir and appends its stdin, stdout, and exit code to logPath. The route decision is unchanged. The repo is
+// never touched.
 func liveHookLog(t *testing.T, projectDir, hookPath, logPath string) {
+	t.Helper()
+	liveHookLogWrap(t, fmt.Sprintf(`cd "%s" && `, projectDir), hookPath, logPath)
+}
+
+// liveHookLogInPlace is liveHookLog without the cd into the project. The hook runs in the directory the harness starts
+// it in, so a relative path must resolve from there, as it does for a user. The logged cwd is that directory.
+func liveHookLogInPlace(t *testing.T, hookPath, logPath string) {
+	t.Helper()
+	liveHookLogWrap(t, "", hookPath, logPath)
+}
+
+// liveHookLogWrap wraps the opendepot route command in the hook file. cd is the shell prefix that runs before the route.
+func liveHookLogWrap(t *testing.T, cd, hookPath, logPath string) {
 	t.Helper()
 	var doc struct {
 		Hooks struct {
@@ -376,8 +390,8 @@ func liveHookLog(t *testing.T, projectDir, hookPath, logPath string) {
 	}
 
 	route := hookRoute(t, hookPath)
-	wrapped := fmt.Sprintf(`sh -c 'cd "%s" && in=$(cat | tr -d "\n"); out=$(printf "%%s" "$in" | opendepot assembly route --assembly %s --digest %s --root %s --format %s); code=$?; printf "CWD %%s\nIN %%s\nOUT %%s\nEXIT %%s\n" "$(pwd)" "$in" "$out" "$code" >> %s; printf "%%s" "$out"; exit $code'`,
-		projectDir, route["--assembly"], route["--digest"], route["--root"], route["--format"], logPath)
+	wrapped := fmt.Sprintf(`sh -c '%sin=$(cat | tr -d "\n"); out=$(printf "%%s" "$in" | opendepot assembly route --assembly %s --digest %s --root %s --format %s); code=$?; printf "CWD %%s\nIN %%s\nOUT %%s\nEXIT %%s\n" "$(pwd)" "$in" "$out" "$code" >> %s; printf "%%s" "$out"; exit $code'`,
+		cd, route["--assembly"], route["--digest"], route["--root"], route["--format"], logPath)
 
 	var found bool
 	for _, g := range doc.Hooks.PreToolUse {
@@ -477,7 +491,7 @@ func TestLiveAntigravityHookRoute(t *testing.T) {
 	}
 
 	logPath := filepath.Join(dir, "hook-log.txt")
-	liveHookLog(t, dir, filepath.Join(dir, ".agents", "hooks.json"), logPath)
+	liveHookLogInPlace(t, filepath.Join(dir, ".agents", "hooks.json"), logPath)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
@@ -643,7 +657,7 @@ func TestLiveAntigravityDelegation(t *testing.T) {
 	t.Run("declared", func(t *testing.T) {
 		dir := liveAgyDelegationApply(t)
 		logPath := filepath.Join(dir, "hook-log.txt")
-		liveHookLog(t, dir, filepath.Join(dir, ".agents", "hooks.json"), logPath)
+		liveHookLogInPlace(t, filepath.Join(dir, ".agents", "hooks.json"), logPath)
 		out := liveAgyRun(t, agy, binDir, dir, liveAgyDeclaredPrompt)
 
 		records := liveHookRecords(t, logPath)
@@ -671,7 +685,7 @@ func TestLiveAntigravityDelegation(t *testing.T) {
 	t.Run("undeclared", func(t *testing.T) {
 		dir := liveAgyDelegationApply(t)
 		logPath := filepath.Join(dir, "hook-log.txt")
-		liveHookLog(t, dir, filepath.Join(dir, ".agents", "hooks.json"), logPath)
+		liveHookLogInPlace(t, filepath.Join(dir, ".agents", "hooks.json"), logPath)
 		out := liveAgyRun(t, agy, binDir, dir, liveAgyUndeclaredPrompt)
 
 		records := liveHookRecords(t, logPath)
