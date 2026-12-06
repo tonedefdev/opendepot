@@ -134,7 +134,7 @@ func loadConfig(path string) (*project, error) {
 	if cfg.Opendepot != nil {
 		for _, t := range cfg.Opendepot.Targets {
 			if !validTargets[t] {
-				return nil, fmt.Errorf("%s: unknown target %q", path, t)
+				return nil, fmt.Errorf("%s: unknown target %q; must be copilot, claude, codex, grok, antigravity, or agents-md", path, t)
 			}
 		}
 
@@ -487,11 +487,11 @@ func validMCPTarget(t string) (installTarget, error) {
 
 	clean := filepath.Clean(t)
 	if !filepath.IsLocal(clean) || clean == "." || clean == agentsMDFile || clean == configFileName || clean == lockFileName {
-		return installTarget{}, fmt.Errorf("destination %q must be copilot, claude, codex, grok, or a relative .json or .toml path inside the project", t)
+		return installTarget{}, fmt.Errorf("destination %q must be copilot, claude, codex, grok, antigravity, or a relative .json or .toml path inside the project", t)
 	}
 
 	if !strings.HasSuffix(clean, ".json") && !strings.HasSuffix(clean, ".toml") {
-		return installTarget{}, fmt.Errorf("destination %q must be copilot, claude, codex, grok, or a relative .json or .toml path inside the project", t)
+		return installTarget{}, fmt.Errorf("destination %q must be copilot, claude, codex, grok, antigravity, or a relative .json or .toml path inside the project", t)
 	}
 
 	for _, p := range mcpNamedPaths {
