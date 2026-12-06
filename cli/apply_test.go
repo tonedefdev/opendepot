@@ -259,6 +259,7 @@ func TestRotatedKeyRequiresTrustNewKey(t *testing.T) {
 }
 
 func TestResignedLockedVersionFailsSignatureHash(t *testing.T) {
+	isolateHome(t)
 	reg := newFakeRegistry(t)
 	publishStandard(t, reg)
 	dir := t.TempDir()
@@ -335,6 +336,7 @@ func TestBlockedVersionIsNotInstalled(t *testing.T) {
 }
 
 func TestYankedSkippedUnlessAllowed(t *testing.T) {
+	isolateHome(t)
 	reg := newFakeRegistry(t)
 	reg.publish(t, kindSkill, "lint",
 		release{version: "1.0.0", files: map[string]string{"SKILL.md": skillDoc}},
@@ -354,6 +356,7 @@ func TestYankedSkippedUnlessAllowed(t *testing.T) {
 	}
 
 	allowDir := t.TempDir()
+	isolateHome(t)
 	writeProject(t, allowDir, reg.host, "")
 	if err := testApp(reg, allowDir).applyProject(context.Background(), applyOptions{allowYanked: true}); err != nil {
 		t.Fatalf("apply with allow-yanked: %v", err)
