@@ -84,3 +84,48 @@ func TestApplyKeepsUnparseableAntigravityHookFile(t *testing.T) {
 		t.Fatalf("unparseable antigravity hook file was overwritten: %q", got)
 	}
 }
+
+func TestAntigravityHookAssemblyPathIsRelativeToHookDir(t *testing.T) {
+	isolateHome(t)
+	reg := newFakeRegistry(t)
+	publishStandard(t, reg)
+	dir := t.TempDir()
+	writeHookProject(t, dir, reg.host, `"antigravity"`, "\nhook \"antigravity\" {\n  assembly = \"assembly.json\"\n}\n")
+	writeHookAssembly(t, dir)
+
+	if err := testApp(reg, dir).applyProject(context.Background(), applyOptions{}); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+
+	hook := readFile(t, filepath.Join(dir, antigravityHookPath))
+	if !strings.Contains(hook, "--assembly ../assembly.json --digest ") {
+		t.Fatalf("antigravity hook does not name the assembly from .agents:\n%s", hook)
+	}
+}
+
+func TestHookAssemblyPathFromRunDir(t *testing.T) {
+	tests := []struct {
+		name     string
+		runDir   string
+		assembly string
+		want     string
+	}{
+		{name: "project root hook keeps the path", runDir: "", assembly: "assembly.json", want: "assembly.json"},
+		{name: "antigravity hook dir is the parent", runDir: ".agents", assembly: "assembly.json", want: "../assembly.json"},
+		{name: "nested assembly from hook dir", runDir: ".agents", assembly: "sub/assembly.json", want: "../sub/assembly.json"},
+		{name: "absolute assembly is kept", runDir: ".agents", assembly: "/opt/assembly.json", want: "/opt/assembly.json"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := hookAssemblyPath(tt.runDir, tt.assembly)
+			if err != nil {
+				t.Fatalf("hookAssemblyPath: %v", err)
+			}
+
+			if got != tt.want {
+				t.Fatalf("hookAssemblyPath(%q, %q) = %q, want %q", tt.runDir, tt.assembly, got, tt.want)
+			}
+		})
+	}
+}

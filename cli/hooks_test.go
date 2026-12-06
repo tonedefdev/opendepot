@@ -148,7 +148,7 @@ func TestRouteCommandDerivesRootFromGraph(t *testing.T) {
 		`"links":[{"id":"l1","from":"a","to":"b","type":"delegates"},{"id":"l2","from":"b","to":"a","type":"retry"},{"id":"l3","from":"a","to":"s","type":"uses"},{"id":"l4","from":"b","to":"c","type":"delegates"}]}}`
 	writeRouteAssembly(t, dir, body)
 
-	cmd, err := (&app{dir: dir}).routeCommand("assembly.json", routeFormatClaude)
+	cmd, err := (&app{dir: dir}).routeCommand("assembly.json", routeFormatClaude, "")
 	if err != nil {
 		t.Fatalf("routeCommand: %v", err)
 	}
@@ -164,7 +164,7 @@ func TestRouteCommandForRootWithoutLinksHasNoTarget(t *testing.T) {
 	body := `{"digest":"` + testHookDigest + `","graph":{"nodes":[{"id":"solo","kind":"agent"}],"links":[]}}`
 	writeRouteAssembly(t, dir, body)
 
-	cmd, err := (&app{dir: dir}).routeCommand("assembly.json", routeFormatCopilot)
+	cmd, err := (&app{dir: dir}).routeCommand("assembly.json", routeFormatCopilot, "")
 	if err != nil {
 		t.Fatalf("routeCommand: %v", err)
 	}
@@ -185,7 +185,7 @@ func TestRouteCommandRejectsAmbiguousOrUnsafeRoot(t *testing.T) {
 			dir := t.TempDir()
 			writeRouteAssembly(t, dir, body)
 
-			if _, err := (&app{dir: dir}).routeCommand("assembly.json", routeFormatClaude); err == nil {
+			if _, err := (&app{dir: dir}).routeCommand("assembly.json", routeFormatClaude, ""); err == nil {
 				t.Fatal("routeCommand succeeded, want an error")
 			}
 		})

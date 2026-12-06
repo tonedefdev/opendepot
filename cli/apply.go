@@ -29,7 +29,7 @@ func (a *app) planHooks(hooks []hookEntry, staged []*stagedEntry) ([]plannedHook
 			return nil, fmt.Errorf("hook %q has no agent or agent_skill installed for %s; add %s to the opendepot targets", h.harness, h.harness, h.harness)
 		}
 
-		command, err := a.routeCommand(h.assembly, w.format)
+		command, err := a.routeCommand(h.assembly, w.format, w.runDir)
 		if err != nil {
 			return nil, fmt.Errorf("hook %q: %w", h.harness, err)
 		}
