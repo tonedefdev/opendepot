@@ -199,16 +199,16 @@ hook "grok" {
 A `hook` block takes no `scope`. Hooks are project-only, and each harness has one fixed project hook file.
 
 - The same harness must also have an `agent` or `agent_skill` installed to it. Otherwise `apply` fails and names the harness.
-- Each `delegates` or `retry` link in the assembly becomes one handler with the assembly `--digest`. If `assembly.json` changes, these handlers deny hand-offs with `digest_mismatch` until you run `apply` again.
+- Each `hook` block writes one handler command for each gated tool, not one per `delegates` or `retry` link. The command runs `opendepot assembly route` with the assembly `--digest`, and it reads the caller and the target from the hook payload on stdin. If `assembly.json` changes, these handlers deny hand-offs with `digest_mismatch` until you run `apply` again.
 - `apply` replaces the handlers that it wrote (commands that start with `opendepot assembly route`) on each run. Other hook entries stay as they are. A hook file that does not parse is an error, and `apply` does not overwrite it.
 - OpenDepot never writes a harness trust store.
 
 | Harness | Hook file | Event | Matcher | Route format |
 |---------|-----------|-------|---------|--------------|
 | `copilot` | `.github/hooks/opendepot.json` | `preToolUse` | `task\|skill` | `copilot-hook` |
-| `claude` | `.claude/settings.json` | `PreToolUse` | `Agent\|Task` | `claude-hook` |
+| `claude` | `.claude/settings.json` | `PreToolUse` | `Agent\|Task\|Skill` | `claude-hook` |
 | `codex` | `.codex/hooks.json` | `PreToolUse` | `Agent\|Skill\|collaborationspawn_agent` | `claude-hook` |
-| `grok` | `.grok/hooks/opendepot.json` | `PreToolUse` | `spawn_subagent` | `grok-hook` |
+| `grok` | `.grok/hooks/opendepot.json` | `PreToolUse` | `spawn_subagent\|read_file` | `grok-hook` |
 | `antigravity` | `.agents/hooks.json` | `PreToolUse` | `invoke_subagent\|read_file` | `antigravity-hook` |
 
 Some harnesses ask you to approve a new project hook before it runs. `apply` prints the step when one applies:
@@ -384,7 +384,7 @@ opendepot assembly route \
 | `2` | Deny. The platform blocks the hand-off. |
 | `1` | Error. The check could not run. |
 
-The hook matchers are `task|skill` for Copilot, `Agent|Task` for Claude, `Agent|Skill|collaborationspawn_agent` for Codex, where `collaborationspawn_agent` is the delegation tool that Codex calls, with the target at `tool_input.agent_type`, `spawn_subagent` for Grok, and `invoke_subagent|read_file` for Antigravity, which matches the subagent tool and the file read that loads a skill's SKILL.md. `apply` writes these hooks from the `hook` blocks. See [Hooks](#hooks), and [Assembly line agents](../guides/assembly-line-agents.md) for the assembly side of hook setup.
+The hook matchers are `task|skill` for Copilot, `Agent|Task|Skill` for Claude, `Agent|Skill|collaborationspawn_agent` for Codex, where `collaborationspawn_agent` is the delegation tool that Codex calls, with the target at `tool_input.agent_type`, `spawn_subagent|read_file` for Grok, and `invoke_subagent|read_file` for Antigravity, which matches the subagent tool and the file read that loads a skill's SKILL.md. `apply` writes these hooks from the `hook` blocks. See [Hooks](#hooks), and [Assembly line agents](../guides/assembly-line-agents.md) for the assembly side of hook setup.
 
 ## Blocked versions
 

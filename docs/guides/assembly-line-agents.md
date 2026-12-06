@@ -133,7 +133,7 @@ Match the subagent tool name in the hook configuration.
 
     ```json
     {
-      "matcher": "Agent|Task",
+      "matcher": "Agent|Task|Skill",
       "command": "opendepot assembly route --assembly ./assembly.json --digest <sha> --root <root> --format claude-hook"
     }
     ```
