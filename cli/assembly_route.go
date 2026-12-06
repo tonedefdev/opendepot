@@ -37,6 +37,7 @@ const (
 	routeJevStopCode       = "jev_stop"
 	routeCodePayload       = "hook_payload"
 	routeCodeError         = "route_error"
+	routeSubagentDeny      = "caller is an Antigravity subagent; subagent identity is not available in this harness, so the call is denied"
 )
 
 type routeOptions struct {
@@ -58,19 +59,25 @@ type routeOptions struct {
 // the argument field that names its target. nestedCall reads the tool name and arguments from the toolCall object
 // when the payload has one. An empty caller field means the harness payload carries no agent identity, so the caller
 // is always the root. callerID names the field that carries the agent id of a subagent payload; an id with no usable
-// caller field is denied. fileTool names the tool that reads a file, and fileArg the argument that holds its path; a
-// read of a SKILL.md under .agents/skills/<name>/ or .grok/skills/<name>/ is a skill invocation of <name>.
+// caller field is denied. strictCaller judges identity by key presence, so a present null caller field denies instead
+// of reading as the root. fileTool names the tool that reads a file, and fileArg the argument that holds its path; a
+// read of a SKILL.md under .agents/skills/<name>/ or .grok/skills/<name>/ is a skill invocation of <name>. rootConv
+// names the root conversation id, and convField the conversation id of a payload; a payload whose conversation id
+// differs from the root is an unidentifiable subagent, and its delegations and file reads are denied.
 type routeHarness struct {
-	tool       string
-	args       string
-	caller     string
-	callerID   string
-	nestedCall bool
-	delegation map[string]string
-	skill      string
-	skillArg   string
-	fileTool   string
-	fileArg    string
+	tool         string
+	args         string
+	caller       string
+	callerID     string
+	strictCaller bool
+	nestedCall   bool
+	delegation   map[string]string
+	skill        string
+	skillArg     string
+	fileTool     string
+	fileArg      string
+	rootConv     string
+	convField    string
 }
 
 // routeHarnesses maps each hook format to its payload fields. Each format reads its own file argument: Grok's read_file
@@ -82,17 +89,18 @@ var routeHarnesses = map[string]routeHarness{
 		skill:      "skill", skillArg: "skill",
 	},
 	routeFormatClaude: {
-		tool: "tool_name", args: "tool_input", caller: "agent_type", callerID: "agent_id",
+		tool: "tool_name", args: "tool_input", caller: "agent_type", callerID: "agent_id", strictCaller: true,
 		delegation: map[string]string{"Task": "subagent_type", "Agent": "subagent_type", "collaborationspawn_agent": "agent_type"},
 		skill:      "Skill", skillArg: "skill",
 	},
 	routeFormatGrok: {
-		tool: "tool_name", args: "tool_input",
+		tool: "tool_name", args: "tool_input", caller: "subagentType", strictCaller: true,
 		delegation: map[string]string{"spawn_subagent": "subagent_type"},
 		fileTool:   "read_file", fileArg: "target_file",
 	},
 	routeFormatAntigravity: {
 		tool: "tool_name", args: "tool_input", nestedCall: true,
+		rootConv: "rootConversationId", convField: "conversationId",
 		delegation: map[string]string{"invoke_subagent": "TypeName"},
 		fileTool:   "read_file", fileArg: "Path",
 	},
@@ -334,9 +342,14 @@ func readRouteCall(in *bufio.Reader, format, root string) (routeCall, string) {
 		return routeCall{}, reason
 	}
 
+	subagent := routeSubagent(payload, h)
 	targetArg, delegates := h.delegation[name]
 	switch {
 	case delegates:
+		if subagent {
+			return routeCall{}, routeSubagentDeny
+		}
+
 		target, _ := args[targetArg].(string)
 		if target == "" {
 			return routeCall{}, fmt.Sprintf("hook payload for %q names no delegation target; the route fails closed", name)
@@ -351,6 +364,10 @@ func readRouteCall(in *bufio.Reader, format, root string) (routeCall, string) {
 
 		return routeCall{caller: caller, target: target, skill: true}, ""
 	case h.fileTool != "" && name == h.fileTool:
+		if subagent {
+			return routeCall{}, routeSubagentDeny
+		}
+
 		path, ok := args[h.fileArg].(string)
 		if !ok || path == "" {
 			return routeCall{}, fmt.Sprintf("hook payload for %q names no file path; the route fails closed", name)
@@ -371,9 +388,27 @@ func readRouteCall(in *bufio.Reader, format, root string) (routeCall, string) {
 
 // routeCaller returns the caller that a hook payload names, or a reason to deny. A payload that names an agent type
 // is judged as that node. A payload with an agent id but no usable agent type is denied, so it is never judged as the
-// root. A payload with neither is a root call.
+// root. A payload with neither is a root call. A strict harness judges by key presence, so a present null is denied.
 func routeCaller(payload map[string]any, h routeHarness, root string) (string, string) {
 	if h.caller == "" {
+		return root, ""
+	}
+
+	if h.strictCaller {
+		v, present := payload[h.caller]
+		if present {
+			id, ok := v.(string)
+			if !ok || id == "" {
+				return "", "hook payload agent identity is not a name"
+			}
+
+			return id, ""
+		}
+
+		if _, present := payload[h.callerID]; h.callerID != "" && present {
+			return "", "hook payload has an agent id but no agent type; the route fails closed"
+		}
+
 		return root, ""
 	}
 
@@ -407,13 +442,32 @@ func routeToolCall(payload map[string]any, h routeHarness) (string, map[string]a
 	return name, args
 }
 
+// routeSubagent reports whether a payload comes from a subagent whose identity the harness does not send. A harness with
+// a root conversation id treats a payload as a subagent when that root is present and the payload's conversation id
+// differs from it, or is missing.
+func routeSubagent(payload map[string]any, h routeHarness) bool {
+	if h.rootConv == "" {
+		return false
+	}
+
+	root, _ := payload[h.rootConv].(string)
+	if root == "" {
+		return false
+	}
+
+	conv, _ := payload[h.convField].(string)
+	return conv != root
+}
+
 // skillFromPath returns the skill name when p is a SKILL.md file whose parent directory sits under an .agents/skills
-// or .grok/skills directory, for example <any dirs>/.agents/skills/<name>/SKILL.md. It compares whole path segments, so
-// a folder such as skills-old, a file such as SKILL.md.txt, or a prefix such as x.agents does not match.
+// or .grok/skills directory, for example <any dirs>/.agents/skills/<name>/SKILL.md. It compares whole path segments
+// without regard to case, so a folder such as skills-old, a file such as SKILL.md.txt, or a prefix such as x.agents
+// does not match.
 func skillFromPath(p string) (string, bool) {
 	segs := strings.Split(filepath.ToSlash(filepath.Clean(p)), "/")
 	n := len(segs)
-	if n < 4 || segs[n-1] != "SKILL.md" || segs[n-3] != "skills" || (segs[n-4] != ".agents" && segs[n-4] != ".grok") {
+	if n < 4 || !strings.EqualFold(segs[n-1], "SKILL.md") || !strings.EqualFold(segs[n-3], "skills") ||
+		(!strings.EqualFold(segs[n-4], ".agents") && !strings.EqualFold(segs[n-4], ".grok")) {
 		return "", false
 	}
 

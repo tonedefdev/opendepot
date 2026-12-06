@@ -514,6 +514,12 @@ func TestRouteHookPayloadDecisions(t *testing.T) {
 		ID: "worker-delegate-helper", From: routeWorker, To: "helper", Type: agentassembly.LinkDelegates,
 		Mode: agentassembly.ModeSubagent, Context: agentassembly.ContextSummary,
 	})
+	doc.Nodes = append(doc.Nodes, agentassembly.Node{
+		ID: "shared", Kind: agentassembly.KindSkill, Ref: agentassembly.Ref{Namespace: "acme", Name: "shared", Version: "1.0.0"}, Label: "Shared",
+	})
+	doc.Links = append(doc.Links, agentassembly.Link{
+		ID: "worker-uses-shared", From: routeWorker, To: "shared", Type: agentassembly.LinkUses,
+	})
 
 	tests := []struct {
 		name       string
@@ -908,6 +914,130 @@ func TestRouteHookPayloadDecisions(t *testing.T) {
 			stdin:      `{"tool_name":"collaborationspawn_agent","agent_id":"thread-1","tool_input":{"agent_type":"worker","message":"p"}}`,
 			wantCode:   routeExitAllow,
 			wantReason: []string{"agent id but no agent type"},
+		},
+		{
+			name:       "claude null agent_type with no agent_id is denied and never judged as the root",
+			format:     routeFormatClaude,
+			root:       routePlanner,
+			stdin:      `{"tool_name":"Agent","agent_type":null,"tool_input":{"subagent_type":"worker","description":"d","prompt":"p"}}`,
+			wantCode:   routeExitAllow,
+			wantReason: []string{"not a name"},
+		},
+		{
+			name:       "codex null agent_type with no agent_id is denied and never judged as the root",
+			format:     routeFormatClaude,
+			root:       routePlanner,
+			stdin:      `{"tool_name":"collaborationspawn_agent","agent_type":null,"tool_input":{"agent_type":"worker","message":"p"}}`,
+			wantCode:   routeExitAllow,
+			wantReason: []string{"not a name"},
+		},
+		{
+			name:       "grok spawn_subagent from subagent worker to an undeclared target is denied and names caller and target",
+			format:     routeFormatGrok,
+			root:       routePlanner,
+			stdin:      `{"tool_name":"spawn_subagent","subagentType":"worker","tool_input":{"description":"d","prompt":"p","subagent_type":"rogue","background":false}}`,
+			wantCode:   routeExitAllow,
+			wantReason: []string{"rogue", "worker"},
+		},
+		{
+			name:     "grok spawn_subagent from subagent worker to a declared target is allowed",
+			format:   routeFormatGrok,
+			root:     routePlanner,
+			stdin:    `{"tool_name":"spawn_subagent","subagentType":"worker","tool_input":{"description":"d","prompt":"p","subagent_type":"helper","background":false}}`,
+			wantCode: routeExitAllow,
+		},
+		{
+			name:     "grok subagent read_file of a skill its caller declares is allowed",
+			format:   routeFormatGrok,
+			root:     routePlanner,
+			stdin:    `{"tool_name":"read_file","subagentType":"worker","tool_input":{"target_file":"/work/.grok/skills/shared/SKILL.md"}}`,
+			wantCode: routeExitAllow,
+		},
+		{
+			name:       "grok subagent read_file of a skill its caller does not declare is denied",
+			format:     routeFormatGrok,
+			root:       routePlanner,
+			stdin:      `{"tool_name":"read_file","subagentType":"worker","tool_input":{"target_file":"/work/.grok/skills/notes/SKILL.md"}}`,
+			wantCode:   routeExitAllow,
+			wantReason: []string{"notes", "worker"},
+		},
+		{
+			name:       "grok spawn_subagent with a null subagentType is denied",
+			format:     routeFormatGrok,
+			root:       routePlanner,
+			stdin:      `{"tool_name":"spawn_subagent","subagentType":null,"tool_input":{"description":"d","prompt":"p","subagent_type":"worker","background":false}}`,
+			wantCode:   routeExitAllow,
+			wantReason: []string{"not a name"},
+		},
+		{
+			name:       "grok spawn_subagent with an empty subagentType is denied",
+			format:     routeFormatGrok,
+			root:       routePlanner,
+			stdin:      `{"tool_name":"spawn_subagent","subagentType":"","tool_input":{"description":"d","prompt":"p","subagent_type":"worker","background":false}}`,
+			wantCode:   routeExitAllow,
+			wantReason: []string{"not a name"},
+		},
+		{
+			name:       "antigravity invoke_subagent from a subagent conversation is denied with the subagent reason",
+			format:     routeFormatAntigravity,
+			root:       routePlanner,
+			stdin:      `{"rootConversationId":"root-1","conversationId":"sub-1","toolCall":{"name":"invoke_subagent","args":{"Prompt":"p","Role":"r","TypeName":"worker"}}}`,
+			wantCode:   routeExitAllow,
+			wantReason: []string{routeSubagentDeny},
+		},
+		{
+			name:       "antigravity read_file from a subagent conversation is denied with the subagent reason",
+			format:     routeFormatAntigravity,
+			root:       routePlanner,
+			stdin:      `{"rootConversationId":"root-1","conversationId":"sub-1","toolCall":{"name":"read_file","args":{"Path":"/work/.agents/skills/notes/SKILL.md"}}}`,
+			wantCode:   routeExitAllow,
+			wantReason: []string{routeSubagentDeny},
+		},
+		{
+			name:       "antigravity subagent payload with no conversation id is denied with the subagent reason",
+			format:     routeFormatAntigravity,
+			root:       routePlanner,
+			stdin:      `{"rootConversationId":"root-1","toolCall":{"name":"invoke_subagent","args":{"Prompt":"p","Role":"r","TypeName":"worker"}}}`,
+			wantCode:   routeExitAllow,
+			wantReason: []string{routeSubagentDeny},
+		},
+		{
+			name:     "antigravity invoke_subagent from root with matching conversation ids is allowed",
+			format:   routeFormatAntigravity,
+			root:     routePlanner,
+			stdin:    `{"rootConversationId":"root-1","conversationId":"root-1","toolCall":{"name":"invoke_subagent","args":{"Prompt":"p","Role":"r","TypeName":"worker"}}}`,
+			wantCode: routeExitAllow,
+		},
+		{
+			name:       "antigravity read_file from root with matching conversation ids and an undeclared skill is denied as root",
+			format:     routeFormatAntigravity,
+			root:       routePlanner,
+			stdin:      `{"rootConversationId":"root-1","conversationId":"root-1","toolCall":{"name":"read_file","args":{"Path":"/work/.agents/skills/secrets/SKILL.md"}}}`,
+			wantCode:   routeExitAllow,
+			wantReason: []string{"secrets", "planner"},
+		},
+		{
+			name:       "antigravity undeclared skill read with mixed-case path segments is denied as a skill read",
+			format:     routeFormatAntigravity,
+			root:       routePlanner,
+			stdin:      `{"toolCall":{"name":"read_file","args":{"Path":"/work/.AGENTS/Skills/secrets/skill.md"}}}`,
+			wantCode:   routeExitAllow,
+			wantReason: []string{"secrets", "planner"},
+		},
+		{
+			name:       "grok undeclared skill read with uppercase path segments is denied as a skill read",
+			format:     routeFormatGrok,
+			root:       routePlanner,
+			stdin:      `{"tool_name":"read_file","tool_input":{"target_file":"/work/.GROK/SKILLS/secrets/Skill.MD"}}`,
+			wantCode:   routeExitAllow,
+			wantReason: []string{"secrets", "planner"},
+		},
+		{
+			name:     "antigravity declared skill read with mixed-case path segments from root is allowed",
+			format:   routeFormatAntigravity,
+			root:     routePlanner,
+			stdin:    `{"toolCall":{"name":"read_file","args":{"Path":"/work/.Agents/Skills/notes/SKILL.md"}}}`,
+			wantCode: routeExitAllow,
 		},
 	}
 
