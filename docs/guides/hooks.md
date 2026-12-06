@@ -36,7 +36,7 @@ These facts come from the hook writers in `cli/hooks_*.go` and the Release 0.13.
 - **Event:** `PreToolUse`.
 - **Matcher:** `Agent|Skill|collaborationspawn_agent`. The `collaborationspawn_agent` tool is the delegation tool that Codex calls, and the target is at `tool_input.agent_type`. Live verification confirmed the gate for `collaborationspawn_agent`. The worker spawn is not observed in headless `codex exec`, which is a limitation, not a failure. No Codex skill read is claimed.
 - **Handler command:** the route command above, with `--format claude-hook`, run from the project root.
-- **Trust:** Codex does not run a project hook until you trust it. After `opendepot apply`, run `/hooks` in Codex to review and trust the new hook. OpenDepot never writes Codex's trust store. Whether `codex exec` runs project hooks without `--dangerously-bypass-hook-trust` is unverified.
+- **Trust:** Codex does not run a project hook until you trust it. After `opendepot apply`, run `/hooks` in Codex to review and trust the new hook. OpenDepot never writes Codex's trust store. Whether `codex exec` runs project hooks without `--dangerously-bypass-hook-trust` is unverified. The `--dangerously-bypass-hook-trust` flag is for local testing only. Do not use it in CI or in shipped examples.
 - **Caller identity:** the caller is the `agent_type` on the hook payload. A payload with neither `agent_id` nor `agent_type` is the root call. A payload with an `agent_id` and no usable `agent_type` denies. A nested spawn is judged from the subagent that makes it, so the link must start from that subagent. The nested Codex spawn is not proven by a live run: headless `codex exec` did not produce an allowed nested spawn, and the nested case is covered by the unit tests.
 
 ## Grok Build
