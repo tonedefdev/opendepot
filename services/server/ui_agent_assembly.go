@@ -357,6 +357,110 @@ func buildAgentAssemblyArchive(pinned agentassembly.Document, registryHost strin
 	return buf.Bytes(), nil
 }
 
+// agentAssemblyHook describes the hook wiring for one harness. The JSON holds a %[1]s placeholder for the route command.
+type agentAssemblyHook struct {
+	path    string
+	format  string
+	json    string
+	payload string
+	deny    string
+	trust   string
+	label   string
+}
+
+// agentAssemblyHooks lists the harnesses that have a hook. agents-md has no hook, so it has no entry.
+var agentAssemblyHooks = map[string]agentAssemblyHook{
+	agentassembly.TargetCopilot: {
+		path:   ".github/hooks/opendepot.json",
+		format: "copilot-hook",
+		json: `{
+  "version": 1,
+  "hooks": {
+    "preToolUse": [
+      {"type": "command", "matcher": "task", "bash": "%[1]s"},
+      {"type": "command", "matcher": "skill", "bash": "%[1]s"}
+    ]
+  }
+}`,
+		payload: "The route reads the delegation target from agent_type and the skill from skill.",
+		deny:    `{"permissionDecision": "deny", "permissionDecisionReason": "..."}`,
+		trust:   "Trust the hook in Copilot if it asks before the first run.",
+		label:   "verified live (Step 16b)",
+	},
+	agentassembly.TargetClaude: {
+		path:   ".claude/settings.json",
+		format: "claude-hook",
+		json: `{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Agent|Task|Skill",
+        "hooks": [{"type": "command", "command": "%[1]s"}]
+      }
+    ]
+  }
+}`,
+		payload: "The route reads the delegation target from tool_input.subagent_type.",
+		deny:    `{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "..."}}`,
+		trust:   "Review and approve the hook in Claude Code if it asks before the first run.",
+		label:   "verified live (delegation; skill not verified)",
+	},
+	agentassembly.TargetCodex: {
+		path:   ".codex/hooks.json",
+		format: "claude-hook",
+		json: `{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Agent|Skill|collaborationspawn_agent",
+        "hooks": [{"type": "command", "command": "%[1]s"}]
+      }
+    ]
+  }
+}`,
+		payload: "The route reads the delegation target from tool_input.agent_type.",
+		deny:    `{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "..."}}`,
+		trust:   "Run /hooks in Codex to review and trust the hook before it runs.",
+		label:   "verified live for the gate (delegation deny and allow); worker spawn not observed",
+	},
+	agentassembly.TargetGrok: {
+		path:   ".grok/hooks/opendepot.json",
+		format: "grok-hook",
+		json: `{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "spawn_subagent|read_file",
+        "hooks": [{"type": "command", "command": "%[1]s"}]
+      }
+    ]
+  }
+}`,
+		payload: "The route reads the delegation target from tool_input.subagent_type and the skill file from tool_input.target_file.",
+		deny:    `{"decision": "deny", "reason": "..."}`,
+		trust:   "Run /hooks-trust in Grok, or start Grok with --trust, to trust the hook before it runs.",
+		label:   "verified live (delegation and skill)",
+	},
+	agentassembly.TargetAntigravity: {
+		path:   ".agents/hooks.json",
+		format: "antigravity-hook",
+		json: `{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "invoke_subagent|read_file",
+        "hooks": [{"type": "command", "command": "%[1]s"}]
+      }
+    ]
+  }
+}`,
+		payload: "The route reads the delegation target from toolCall.args.TypeName and the skill file from toolCall.args.Path. Antigravity runs the hook from the .agents directory, so the relative --assembly path resolves only when the hook runs from the project root; the live check ran from the project root.",
+		deny:    `{"decision": "deny", "reason": "..."}`,
+		trust:   "Trust the hook in Antigravity if it asks before the first run.",
+		label:   "verified live (delegation and skill)",
+	},
+}
+
 // agentAssemblyReadme describes how to install the exported agents and wire the assembly route command.
 func agentAssemblyReadme(digest, target string) string {
 	return fmt.Sprintf(`# Agent assembly
@@ -371,10 +475,53 @@ opendepot.hcl into the directory where you run OpenDepot, and keep assembly.json
 
 ## Wire the route
 
-Run the delegation hook through opendepot assembly route. Pass the digest from assembly.json, the source and
-destination agent IDs, and the link ID. The command returns whether the handoff is allowed and how many retry
-iterations have been used. Send each handoff through the route before the agent delegates or retries.
-`, digest, target)
+The harness hook runs opendepot assembly route for each delegation and skill read. The hook passes the digest from
+assembly.json, the root agent ID, and the harness format. The command reads the caller and the target from the hook
+payload on stdin and returns whether the call is allowed. Send each delegation and skill read through the route
+before the agent runs it.
+%s`, digest, target, agentAssemblyHookSection(digest, target))
+}
+
+// agentAssemblyHookSection renders the hook file, command, examples, trust step, and verification label for the
+// selected harness. It returns an empty string for a harness without a hook.
+func agentAssemblyHookSection(digest, target string) string {
+	hook, ok := agentAssemblyHooks[target]
+	if !ok {
+		return ""
+	}
+
+	command := fmt.Sprintf("opendepot assembly route --assembly assembly.json --digest %s --root <root> --format %s", digest, hook.format)
+
+	return fmt.Sprintf(`
+## Hook
+
+Copy the hook file to %s in your repository. The file contains:
+
+~~~json
+%s
+~~~
+
+The hook runs this command, with the root agent ID in place of <root>:
+
+~~~sh
+%s
+~~~
+
+%s
+
+Declared: a delegation from the root to a declared agent is allowed. The hook prints nothing and exits 0.
+
+Undeclared: a delegation to an agent with no link from the caller is denied. The hook writes the deny decision to
+stdout and exits 0, and the subagent does not start:
+
+~~~json
+%s
+~~~
+
+Trust: %s OpenDepot never writes a trust store, so the trust step is yours.
+
+Verification: %s
+`, hook.path, fmt.Sprintf(hook.json, command), command, hook.payload, hook.deny, hook.trust, hook.label)
 }
 
 // decodeAgentAssemblyGraph reads the assembly graph from the request body and enforces the request limits. It

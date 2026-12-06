@@ -911,9 +911,58 @@ func TestAgentAssemblyDiagnosticsPath(t *testing.T) {
 func TestAgentAssemblyReadme(t *testing.T) {
 	readme := agentAssemblyReadme("sha256:abc", agentassembly.TargetClaude)
 
-	for _, want := range []string{"sha256:abc", "Target: claude", "opendepot assembly route"} {
+	for _, want := range []string{"sha256:abc", "Target: claude", "opendepot assembly route", ".claude/settings.json", "--format claude-hook", "verified live (delegation; skill not verified)"} {
 		if !strings.Contains(readme, want) {
 			t.Fatalf("README missing %q", want)
+		}
+	}
+
+	for _, unwanted := range []string{".codex/hooks.json", ".grok/hooks", "--from", "--to"} {
+		if strings.Contains(readme, unwanted) {
+			t.Fatalf("claude README must not contain %q", unwanted)
+		}
+	}
+}
+
+func TestAgentAssemblyReadmeHookPerTarget(t *testing.T) {
+	tests := []struct {
+		target string
+		path   string
+		format string
+		label  string
+	}{
+		{agentassembly.TargetCopilot, ".github/hooks/opendepot.json", "copilot-hook", "verified live (Step 16b)"},
+		{agentassembly.TargetClaude, ".claude/settings.json", "claude-hook", "verified live (delegation; skill not verified)"},
+		{agentassembly.TargetCodex, ".codex/hooks.json", "claude-hook", "verified live for the gate (delegation deny and allow); worker spawn not observed"},
+		{agentassembly.TargetGrok, ".grok/hooks/opendepot.json", "grok-hook", "verified live (delegation and skill)"},
+		{agentassembly.TargetAntigravity, ".agents/hooks.json", "antigravity-hook", "verified live (delegation and skill)"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.target, func(t *testing.T) {
+			readme := agentAssemblyReadme("sha256:abc", tt.target)
+
+			for _, want := range []string{
+				"## Hook",
+				tt.path,
+				"--digest sha256:abc --root <root> --format " + tt.format,
+				"Declared:",
+				"Undeclared:",
+				"OpenDepot never writes a trust store",
+				"Verification: " + tt.label,
+			} {
+				if !strings.Contains(readme, want) {
+					t.Fatalf("README missing %q", want)
+				}
+			}
+		})
+	}
+
+	readme := agentAssemblyReadme("sha256:abc", agentassembly.TargetAgentsMD)
+
+	for _, unwanted := range []string{"## Hook", "Verification:", "--format"} {
+		if strings.Contains(readme, unwanted) {
+			t.Fatalf("agents-md README must not contain %q", unwanted)
 		}
 	}
 }
