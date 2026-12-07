@@ -11,8 +11,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/spf13/cobra"
 	"github.com/tonedefdev/opendepot/pkg/agentassembly"
@@ -63,7 +65,9 @@ type routeOptions struct {
 // of reading as the root. fileTool names the tool that reads a file, and fileArg the argument that holds its path; a
 // read of a SKILL.md under .agents/skills/<name>/ or .grok/skills/<name>/ is a skill invocation of <name>. rootConv
 // names the root conversation id, and convField the conversation id of a payload; a payload whose conversation id
-// differs from the root is an unidentifiable subagent, and its delegations and file reads are denied.
+// differs from the root is an unidentifiable subagent, and its delegations and file reads are denied. shellTool names
+// the tool that runs a shell command, and shellArg the argument that holds it; a command that reads a skill's files is
+// a skill read of each skill it names.
 type routeHarness struct {
 	tool         string
 	args         string
@@ -76,6 +80,8 @@ type routeHarness struct {
 	skillArg     string
 	fileTool     string
 	fileArg      string
+	shellTool    string
+	shellArg     string
 	rootConv     string
 	convField    string
 }
@@ -92,6 +98,7 @@ var routeHarnesses = map[string]routeHarness{
 		tool: "tool_name", args: "tool_input", caller: "agent_type", callerID: "agent_id", strictCaller: true,
 		delegation: map[string]string{"Task": "subagent_type", "Agent": "subagent_type", "collaborationspawn_agent": "agent_type"},
 		skill:      "Skill", skillArg: "skill",
+		shellTool: "Bash", shellArg: "command",
 	},
 	routeFormatGrok: {
 		tool: "tool_name", args: "tool_input", caller: "subagentType", strictCaller: true,
@@ -108,10 +115,11 @@ var routeHarnesses = map[string]routeHarness{
 
 // routeCall is the caller and target that a hook payload names. Pass is set for a tool that the route does not gate.
 type routeCall struct {
-	caller string
-	target string
-	skill  bool
-	pass   bool
+	caller  string
+	target  string
+	targets []string
+	skill   bool
+	pass    bool
 }
 
 type routeHandoffRequest struct {
@@ -238,9 +246,16 @@ func (a *app) runAssemblyRoute(ctx context.Context, opts routeOptions) (int, err
 		}
 
 		if call.skill {
-			code, reason := routeSkill(m, call.caller, call.target)
-			if reason != "" {
-				return a.routeDeny(opts.format, reason, code)
+			targets := call.targets
+			if len(targets) == 0 {
+				targets = []string{call.target}
+			}
+
+			for _, skill := range targets {
+				code, reason := routeSkill(m, call.caller, skill)
+				if reason != "" {
+					return a.routeDeny(opts.format, reason, code)
+				}
 			}
 
 			return routeExitAllow, nil
@@ -401,6 +416,26 @@ func readRouteCall(in *bufio.Reader, format, root string) (routeCall, string) {
 		}
 
 		return routeCall{caller: caller, target: skill, skill: true}, ""
+	case h.shellTool != "" && name == h.shellTool:
+		if subagent {
+			return routeCall{}, routeSubagentDeny
+		}
+
+		cmd, ok := args[h.shellArg].(string)
+		if !ok || strings.TrimSpace(cmd) == "" {
+			return routeCall{}, fmt.Sprintf("hook payload for %q names no command; the route fails closed", name)
+		}
+
+		skills, reason := skillsFromCommand(cmd)
+		if reason != "" {
+			return routeCall{}, reason
+		}
+
+		if len(skills) == 0 {
+			return routeCall{pass: true}, ""
+		}
+
+		return routeCall{caller: caller, targets: skills, skill: true}, ""
 	case looksLikeDelegation(name):
 		return routeCall{}, fmt.Sprintf("tool %q looks like a delegation or skill call but is not a known one; the route fails closed", name)
 	default:
@@ -494,6 +529,39 @@ func skillFromPath(p string) (string, bool) {
 	}
 
 	return segs[n-2], true
+}
+
+// shellSkillDirs names the folders whose skills directory a shell command can read. Codex reads an installed skill's
+// SKILL.md with a shell command, and the others are the project folders of the other harnesses.
+var shellSkillDirs = []string{".agents", ".codex", ".grok", ".claude"}
+
+// skillsFromCommand returns the skill names that a shell command reads from a skills directory under one of
+// shellSkillDirs. A command with no such path returns no names. A path that does not resolve to one concrete skill name,
+// such as a glob, a variable, a parent reference, or a listing of the skills directory, returns a reason to deny.
+func skillsFromCommand(cmd string) ([]string, string) {
+	var names []string
+	tokens := strings.FieldsFunc(cmd, func(r rune) bool {
+		return unicode.IsSpace(r) || strings.ContainsRune("'\"|;&()<>=`", r)
+	})
+
+	for _, tok := range tokens {
+		segs := strings.Split(tok, "/")
+		for i := 1; i < len(segs); i++ {
+			if !strings.EqualFold(segs[i], "skills") || !slices.ContainsFunc(shellSkillDirs, func(d string) bool {
+				return strings.EqualFold(segs[i-1], d)
+			}) {
+				continue
+			}
+
+			if strings.ContainsAny(tok, "$*?[") || strings.Contains(tok, "..") || i+1 >= len(segs) || segs[i+1] == "" || segs[i+1] == "." {
+				return nil, "hook payload command reads a skills path that does not name one skill; the route fails closed"
+			}
+
+			names = append(names, segs[i+1])
+		}
+	}
+
+	return names, ""
 }
 
 // looksLikeDelegation reports whether a tool name reads like a subagent or skill call. Such a name that the route does
