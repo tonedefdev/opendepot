@@ -125,6 +125,7 @@ mcp_server "platform/filesystem" {
 | `version` | Yes | A version constraint. |
 | `scope` | Yes | `project` writes the project files below. `user` writes the home-directory files for `copilot`, `claude`, and `grok` only. |
 | `destinations` | Yes | Where to write the server entry. See the table below. |
+| `id` | No | The node ID that `calls` links in an Agent Assembly use. Defaults to the `name` segment of the label. The ID must be unique in the file. |
 
 | Destination | Project file (`scope = "project"`) | User file (`scope = "user"`) |
 |-------------|------------------------------------|------------------------------|
@@ -183,24 +184,81 @@ The `agents-md` target writes each entry into `AGENTS.md` between markers:
 
 The CLI refuses to overwrite a block that was edited by hand unless you pass `--force`.
 
-### Hooks
+### Agent workflows
 
-A `hook` block makes a harness call `opendepot assembly route` before each subagent hand-off in an Agent Assembly. The label is the harness. Valid labels are `copilot`, `claude`, `codex`, `grok`, and `antigravity`. `agents-md` has no hook, and any other label is an error.
+An `agent` block can also declare its place in an Agent Assembly. The workflow lives inline in `opendepot.hcl`, so no separate `assembly.json` file is needed. `apply` and `opendepot assembly route` read the graph from these blocks. The block labels are the node IDs that links use. The digest covers only the workflow structure, so comments and formatting do not change it.
 
 ```hcl
-hook "grok" {
-  assembly = "assembly.json"
+agent "planner" {
+  source  = "registry.example.com/my-org/planner"
+  version = ">= 1.0.0"
+  scope   = "project"
+  entry   = true
+  uses    = ["release-notes"]
+
+  delegates "reviewer" {
+    mode    = "subagent"
+    context = "summary"
+  }
+}
+
+agent "reviewer" {
+  source  = "registry.example.com/my-org/code-reviewer"
+  version = ">= 2.1.0"
+  scope   = "project"
+
+  calls "filesystem" {
+    tools = ["read_file"]
+  }
+
+  retry "planner" {
+    max_iterations = 3
+    until          = "the review has no open findings"
+  }
+}
+
+agent_skill "release-notes" {
+  source  = "registry.example.com/my-org/release-notes"
+  version = "~> 1.2"
+  scope   = "project"
+}
+
+mcp_server "platform/filesystem" {
+  version      = "~> 1.2"
+  scope        = "project"
+  destinations = ["copilot"]
 }
 ```
 
-| Attribute | Required | Purpose |
-|-----------|----------|---------|
-| `assembly` | Yes | Project-relative path to the `assembly.json` file. The file must exist, and it must not be a symlink. |
+| Field | Block | Required | Purpose |
+|-------|-------|----------|---------|
+| `entry` | `agent` | No | `true` makes the agent the entry agent. Set it on exactly one agent. If no agent sets it, the one agent that no `delegates` link targets is the entry. |
+| `uses` | `agent` | No | A list of `agent_skill` labels that the agent loads. Each name creates a `uses` link. |
+| `delegates "<target>"` | `agent` | No | Hands work to the agent labeled `<target>`. |
+| `retry "<target>"` | `agent` | No | Reruns the ancestor agent `<target>` until an exit condition is met. |
+| `calls "<target>"` | `agent` | No | Lets the agent call the MCP server whose `id` is `<target>`. |
+| `mode` | `delegates` | Yes | `subagent` returns control to the caller, `handoff` transfers control, and `parallel` runs with the other links in the same `group`. |
+| `context` | `delegates` | Yes | What the target receives: `task-only`, `summary`, `full-transcript`, or `outputs`. |
+| `outputs` | `delegates` | With `context = "outputs"` | A list of outputs that the target receives. Set it only with `context = "outputs"`. |
+| `group` | `delegates` | No | A parallel group name. Every link in a group must start at the same agent and use `mode = "parallel"`. |
+| `max_iterations` | `retry` | Yes | The number of reruns, from 1 to 10. |
+| `until` | `retry` | Yes | The exit condition in plain language, up to 512 characters. The target must be an ancestor of the agent. |
+| `tools` | `calls` | No | An allow-list of tool names that the agent can call on the MCP server. |
 
-A `hook` block takes no `scope`. Hooks are project-only, and each harness has one fixed project hook file.
+`uses` names an `agent_skill` label, `calls` names an `mcp_server` `id`, and `delegates` and `retry` name `agent` labels. Each agent can have at most one link of each type to the same target. Delegation depth is limited to 5 levels from the entry agent, and an agent can have at most 8 `delegates` links. See [Graph limits](../guides/assembly-line-agents.md#graph-limits).
+
+### Hooks
+
+A `hook` block makes a harness call `opendepot assembly route` before each subagent hand-off in an Agent Assembly. The label is the harness. Valid labels are `copilot`, `claude`, `codex`, `grok`, and `antigravity`. `agents-md` has no hook, and any other label is an error. The route reads the workflow from `opendepot.hcl`, so the block is bare:
+
+```hcl
+hook "grok" {}
+```
+
+A `hook` block takes no attributes and no `scope`. Hooks are project-only, and each harness has one fixed project hook file.
 
 - The same harness must also have an `agent` or `agent_skill` installed to it. Otherwise `apply` fails and names the harness.
-- Each `hook` block writes one handler command for each gated tool, not one per `delegates` or `retry` link. The command runs `opendepot assembly route` with the assembly `--digest`, and it reads the caller and the target from the hook payload on stdin. If `assembly.json` changes, these handlers deny hand-offs with `digest_mismatch` until you run `apply` again.
+- Each `hook` block writes one handler command for each gated tool, not one per `delegates` or `retry` link. The command runs `opendepot assembly route` with the assembly `--digest`, and it reads the caller and the target from the hook payload on stdin. If the workflow in `opendepot.hcl` changes after `apply`, these handlers deny hand-offs with `digest_mismatch` until you run `apply` again.
 - `apply` replaces the handlers that it wrote (commands that start with `opendepot assembly route`) on each run. Other hook entries stay as they are. A hook file that does not parse is an error, and `apply` does not overwrite it.
 - OpenDepot never writes a harness trust store.
 
@@ -208,7 +266,7 @@ A `hook` block takes no `scope`. Hooks are project-only, and each harness has on
 |---------|-----------|-------|---------|--------------|
 | `copilot` | `.github/hooks/opendepot.json` | `preToolUse` | `task\|skill` | `copilot-hook` |
 | `claude` | `.claude/settings.json` | `PreToolUse` | `Agent\|Task\|Skill` | `claude-hook` |
-| `codex` | `.codex/hooks.json` | `PreToolUse` | `Agent\|Skill\|collaborationspawn_agent` | `claude-hook` |
+| `codex` | `.codex/hooks.json` | `PreToolUse` | `Agent\|Skill\|Bash\|collaborationspawn_agent` | `claude-hook` |
 | `grok` | `.grok/hooks/opendepot.json` | `PreToolUse` | `spawn_subagent\|read_file` | `grok-hook` |
 | `antigravity` | `.agents/hooks.json` | `PreToolUse` | `invoke_subagent\|read_file` | `antigravity-hook` |
 
@@ -223,6 +281,8 @@ Some harnesses ask you to approve a new project hook before it runs. `apply` pri
 An Agent Assembly export takes one harness, which you choose on export. The harness is required, and there is no default. The choices are `copilot`, `claude`, `codex`, `grok`, `antigravity`, and `agents-md`.
 
 The exported ZIP holds only that harness's files. The exported `opendepot.hcl` declares only that harness: its install block, its `hook` block, and the `opendepot` block. It does not list more than one harness. The `agents-md` export has no `hook` block, and it skips MCP blocks, with a comment in the HCL that says so.
+
+The archive holds the platform files, `opendepot.hcl`, and `README.md`. It does not contain an `assembly.json`. Copy `opendepot.hcl` into the directory where you run `opendepot apply`.
 
 ## opendepot.lock.hcl
 
@@ -361,19 +421,19 @@ The registry must run with Jev suggest enabled. The endpoint returns `404` other
 
 ```bash
 opendepot assembly route \
-  --assembly assembly.json \
-  --from plan \
-  --to review \
-  --format copilot-hook
+  --assembly opendepot.hcl \
+  --from planner \
+  --to reviewer
 ```
 
 | Flag | Required | Purpose |
 |------|----------|---------|
-| `--assembly` | Yes | Path to the `assembly.json` file. |
-| `--from` | Yes | ID of the node that hands off work. |
-| `--to` | Yes | ID of the node that receives work. |
+| `--assembly` | No | Path to the `opendepot.hcl` file that holds the workflow. Defaults to `opendepot.hcl` in the current directory. The file is parsed in memory, and no `.opendepot/` cache is written. The read is limited to 1 MiB. A symlink in the path is refused. |
+| `--from` | Text format only | ID of the node that hands off work. Hook formats ignore it. |
+| `--to` | Text format only | ID of the node that receives work. Hook formats ignore it. |
 | `--link` | No | ID of the link to route through. Defaults to any link from `--from` to `--to`. |
-| `--state` | No | Path to the retry counter state file. |
+| `--root` | No | Entry agent ID. The caller when a hook payload has no agent identity. `apply` fills it in for hook formats. |
+| `--state` | No | Path to the retry counter state file. Defaults to `.opendepot/assembly-state.json`. The file stores retry counters, not the assembly. |
 | `--jev` | No | Ask the registry for a live stop-retrying decision. An unreachable registry falls back to the saved decision. |
 | `--registry` | No | Registry host for `--jev`. Defaults to the project registry. |
 | `--summary-file` | No | File with a hand-off summary sent with `--jev`. Only the first 4 KiB is read. |
@@ -388,8 +448,7 @@ opendepot assembly route \
 
 The hook formats never exit `2`. The harness reads the deny from standard output and acts on it only when the hook exits `0`.
 
-The hook matchers are `task|skill` for Copilot, `Agent|Task|Skill` for Claude, `Agent|Skill|collaborationspawn_agent` for Codex, where `collaborationspawn_agent` is the delegation tool that Codex calls, with the target at `tool_input.agent_type`, `spawn_subagent|read_file` for Grok, and `invoke_subagent|read_file` for Antigravity, which matches the subagent tool and the file read that loads a skill's SKILL.md. `apply` writes these hooks from the `hook` blocks. Live verification (2026-12-05) confirms delegation for all five harnesses and the skill read for Grok and Antigravity. The Copilot and Claude skill matchers are NOT VERIFIED live. For Codex, the declared worker spawn is not observed in headless `exec`, and no skill read is claimed. See [Hooks](#hooks), and [Assembly line agents](../guides/assembly-line-agents.md) for the assembly side of hook setup.
-
+The hook matchers are `task|skill` for Copilot, `Agent|Task|Skill` for Claude, `Agent|Skill|Bash|collaborationspawn_agent` for Codex, where `collaborationspawn_agent` is the delegation tool that Codex calls, with the target at `tool_input.agent_type`, and `Bash` is for skill reads in headless Codex (see [Skill reads through Bash](#skill-reads-through-bash)), `spawn_subagent|read_file` for Grok, and `invoke_subagent|read_file` for Antigravity, which matches the subagent tool and the file read that loads a skill's SKILL.md. `apply` writes these hooks from the `hook` blocks. Live verification (2026-12-05) confirms delegation for all five harnesses and the skill read for Grok and Antigravity. The Copilot and Claude skill matchers are NOT VERIFIED live. For Codex, the declared worker spawn is not observed in headless `exec`, and no skill read is claimed. See [Hooks](#hooks), and [Assembly line agents](../guides/assembly-line-agents.md) for the assembly side of hook setup.
 For Claude and Codex, the caller is the `agent_type` on the hook payload. A payload with neither `agent_id` nor `agent_type` is a root call, and the route judges it from the root's links. A payload with an `agent_id` and no usable `agent_type` is denied. A subagent whose `agent_type` is not a node in the assembly is denied too. A nested delegation is judged from the subagent that makes the call, so a hand-off from `worker` to `helper` needs a `delegates` link from `worker`.
 
 ## Blocked versions
