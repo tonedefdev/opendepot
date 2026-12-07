@@ -418,10 +418,10 @@ var agentAssemblyHooks = map[string]agentAssemblyHook{
     ]
   }
 }`,
-		payload: "The route reads the delegation target from tool_input.agent_type.",
+		payload: "The route reads the delegation target from tool_input.agent_type and Bash skill reads from tool_input.command.",
 		deny:    `{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "..."}}`,
 		trust:   "Run /hooks in Codex to review and trust the hook before it runs.",
-		label:   "verified with the real model (Step 16b) and payload replay (Step 16a) (delegation and skill)",
+		label:   "payload replay (Step 16a) PASS; live gate (16b) PASS (delegation gate, worker spawn not observed; skill via Bash)",
 	},
 	agentassembly.TargetGrok: {
 		path:   ".grok/hooks/opendepot.json",
