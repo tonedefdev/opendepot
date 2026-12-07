@@ -543,18 +543,30 @@ var shellSkillMentions = []string{".agents", ".codex", ".grok", ".claude", "skil
 // shellSkillDirs. A command with no such path returns no names. A path that does not resolve to one concrete skill name,
 // such as a glob, a shell expansion, a parent reference, a directory change, or a listing of the skills directory,
 // returns a reason to deny.
+//
+// This is a best-effort guardrail against the normal ways a Codex agent reads an installed skill, not an OS sandbox.
+// A literal mention of a skill term (skills, SKILL.md, or a skill folder) only triggers the expansion and directory
+// checks, so an ordinary command such as ls src/*.go or cat $HOME/.gitconfig passes through. Documented limitations:
+// an expansion or glob that hides both the skill terms and the skill folder is not seen, an indirect read through a
+// script or interpreter that the command does not name is not seen, and a symlink that points into a skills directory
+// is not followed.
 func skillsFromCommand(cmd string) ([]string, string) {
 	if containsFold(cmd, "skills", "skill.md") && strings.ContainsAny(cmd, "$`{}*?[") {
 		return nil, "hook payload command reads a skills path that does not name one skill through a shell expansion or glob; the route fails closed"
 	}
 
-	words := shellWords(cmd)
+	words := shellCommandWords(cmd)
+	mentions := containsFold(cmd, shellSkillMentions...)
 	changesDir := slices.ContainsFunc(words, func(w string) bool { return w == "cd" || w == "pushd" || w == "popd" })
 	if changesDir && slices.ContainsFunc(words, func(w string) bool { return containsFold(w, shellSkillMentions...) }) {
 		return nil, "hook payload command changes directory into a skills path that does not name one skill; the route fails closed"
 	}
 
-	mentions := containsFold(cmd, shellSkillMentions...)
+	chdirFlag := slices.ContainsFunc(words, func(w string) bool { return w == "-C" || strings.HasPrefix(w, "--chdir") })
+	if chdirFlag && mentions {
+		return nil, "hook payload command changes directory with -C or --chdir near a skills path that does not name one skill; the route fails closed"
+	}
+
 	var names []string
 	for _, w := range words {
 		if mentions && slices.Contains(strings.Split(w, "/"), "..") {
@@ -580,9 +592,27 @@ func skillsFromCommand(cmd string) ([]string, string) {
 	return names, ""
 }
 
+// shellCommandWords returns the words of cmd, and the words of every quoted command string inside it. A command run
+// through bash -c, sh -c, or env, such as bash -c "cd .agents && cat skills/notes/SKILL.md", passes its text to a second
+// shell as one word, so that text is split again and each word is checked. Each split yields strictly shorter text, so
+// the recursion ends.
+func shellCommandWords(cmd string) []string {
+	var words []string
+	for _, w := range shellWords(cmd) {
+		words = append(words, w)
+
+		if inner := shellWords(w); len(inner) != 1 || inner[0] != w {
+			words = append(words, shellCommandWords(w)...)
+		}
+	}
+
+	return words
+}
+
 // shellWords splits a command into the words a shell passes to a program. Unquoted whitespace and the operators
 // | ; & ( ) < > = end a word. Single quotes, double quotes, and backslashes are removed as the shell removes them, so a
 // word holds the text the program receives. An unquoted $ or backtick is kept as written and is denied by the caller.
+// This is not a full POSIX parser: a quoted word is not re-expanded, and the caller treats the result as a guardrail.
 func shellWords(cmd string) []string {
 	var words []string
 	var word strings.Builder
