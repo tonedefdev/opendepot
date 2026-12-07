@@ -1014,12 +1014,27 @@ agent_skill "lint" {
 	}
 }
 
-func writeHookAssembly(t *testing.T, dir string) {
+// hookReviewerWorkflow returns the agent block that the hook tests append to opendepot.hcl. The reviewer agent is the
+// entry, and body holds any extra inline workflow lines.
+func hookReviewerWorkflow(host, body string) string {
+	return "\nagent \"reviewer\" {\n  source  = \"" + host + "/acme/reviewer\"\n  version = \"1.0.0\"\n  scope   = \"project\"\n  entry   = true\n" + body + "}\n"
+}
+
+// writeHookAssembly appends workflow to opendepot.hcl and returns the digest of the workflow that the file declares.
+func writeHookAssembly(t *testing.T, dir, workflow string) string {
 	t.Helper()
-	body := `{"digest":"` + testHookDigest + `","graph":{"nodes":[{"id":"a","kind":"agent"},{"id":"b","kind":"agent"}],"links":[{"id":"l1","from":"a","to":"b","type":"delegates"}]}}`
-	if err := os.WriteFile(filepath.Join(dir, "assembly.json"), []byte(body), 0o644); err != nil {
+	path := filepath.Join(dir, configFileName)
+	raw, err := os.ReadFile(path)
+	if err != nil {
 		t.Fatal(err)
 	}
+
+	body := string(raw) + workflow
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	return hclDigest(t, []byte(body))
 }
 
 func TestApplyWritesCopilotHookIdempotently(t *testing.T) {
@@ -1027,8 +1042,8 @@ func TestApplyWritesCopilotHookIdempotently(t *testing.T) {
 	reg := newFakeRegistry(t)
 	publishStandard(t, reg)
 	dir := t.TempDir()
-	writeHookProject(t, dir, reg.host, `"copilot"`, "\nhook \"copilot\" {\n  assembly = \"assembly.json\"\n}\n")
-	writeHookAssembly(t, dir)
+	writeHookProject(t, dir, reg.host, `"copilot"`, "\nhook \"copilot\" {}\n")
+	digest := writeHookAssembly(t, dir, hookReviewerWorkflow(reg.host, "  uses    = [\"lint\"]\n"))
 
 	if err := testApp(reg, dir).applyProject(context.Background(), applyOptions{}); err != nil {
 		t.Fatalf("apply: %v", err)
@@ -1036,7 +1051,7 @@ func TestApplyWritesCopilotHookIdempotently(t *testing.T) {
 
 	hookPath := filepath.Join(dir, copilotHookPath)
 	first := readFile(t, hookPath)
-	if !strings.Contains(first, "--format copilot") || !strings.Contains(first, "--digest "+testHookDigest) {
+	if !strings.Contains(first, "--format copilot") || !strings.Contains(first, "--assembly opendepot.hcl") || !strings.Contains(first, "--digest "+digest) {
 		t.Fatalf("copilot hook is missing the route handler:\n%s", first)
 	}
 
@@ -1054,8 +1069,8 @@ func TestApplyKeepsUnparseableHookFile(t *testing.T) {
 	reg := newFakeRegistry(t)
 	publishStandard(t, reg)
 	dir := t.TempDir()
-	writeHookProject(t, dir, reg.host, `"copilot"`, "\nhook \"copilot\" {\n  assembly = \"assembly.json\"\n}\n")
-	writeHookAssembly(t, dir)
+	writeHookProject(t, dir, reg.host, `"copilot"`, "\nhook \"copilot\" {}\n")
+	writeHookAssembly(t, dir, hookReviewerWorkflow(reg.host, ""))
 
 	hookPath := filepath.Join(dir, copilotHookPath)
 	if err := os.MkdirAll(filepath.Dir(hookPath), 0o755); err != nil {
@@ -1086,8 +1101,8 @@ func TestApplyRejectsHookWithoutWriter(t *testing.T) {
 	reg := newFakeRegistry(t)
 	publishStandard(t, reg)
 	dir := t.TempDir()
-	writeHookProject(t, dir, reg.host, `"antigravity"`, "\nhook \"antigravity\" {\n  assembly = \"assembly.json\"\n}\n")
-	writeHookAssembly(t, dir)
+	writeHookProject(t, dir, reg.host, `"antigravity"`, "\nhook \"antigravity\" {}\n")
+	writeHookAssembly(t, dir, hookReviewerWorkflow(reg.host, ""))
 
 	err := testApp(reg, dir).applyProject(context.Background(), applyOptions{})
 	if err == nil || !strings.Contains(err.Error(), "antigravity") {
@@ -1102,8 +1117,8 @@ func TestApplyRejectsHookWithoutInstall(t *testing.T) {
 	reg := newFakeRegistry(t)
 	publishStandard(t, reg)
 	dir := t.TempDir()
-	writeHookProject(t, dir, reg.host, `"copilot"`, "\nhook \"claude\" {\n  assembly = \"assembly.json\"\n}\n")
-	writeHookAssembly(t, dir)
+	writeHookProject(t, dir, reg.host, `"copilot"`, "\nhook \"claude\" {}\n")
+	writeHookAssembly(t, dir, hookReviewerWorkflow(reg.host, ""))
 
 	err := testApp(reg, dir).applyProject(context.Background(), applyOptions{})
 	if err == nil || !strings.Contains(err.Error(), "claude") {

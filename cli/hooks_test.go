@@ -15,7 +15,7 @@ const testHookDigest = "sha256:abc123"
 
 func TestMergeMatcherHooksKeepsForeignAndIsIdempotent(t *testing.T) {
 	existing := `{"theme":"dark","hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"lint.sh"}]},{"matcher":"Agent","hooks":[{"type":"command","command":"opendepot assembly route --assembly old.json"}]}]}}`
-	command := "opendepot assembly route --assembly assembly.json --digest " + testHookDigest + " --root a --format claude"
+	command := "opendepot assembly route --assembly opendepot.hcl --digest " + testHookDigest + " --root a --format claude"
 
 	first, err := mergeMatcherHooks(claudeHookPath, claudeHookMatcher, []byte(existing), []string{command})
 	if err != nil {
@@ -86,7 +86,7 @@ func TestCodexHookMatcherIncludesDelegationTool(t *testing.T) {
 
 func TestMergeCopilotHooksReplacesOwnedEntries(t *testing.T) {
 	existing := `{"version":1,"hooks":{"preToolUse":[{"type":"command","bash":"echo hi"},{"type":"command","matcher":"task","bash":"opendepot assembly route --assembly old.json"}]}}`
-	command := "opendepot assembly route --assembly assembly.json --digest " + testHookDigest + " --root a --format copilot"
+	command := "opendepot assembly route --assembly opendepot.hcl --digest " + testHookDigest + " --root a --format copilot"
 
 	out, err := mergeCopilotHooks([]byte(existing), []string{command})
 	if err != nil {
@@ -104,7 +104,7 @@ func TestMergeCopilotHooksReplacesOwnedEntries(t *testing.T) {
 }
 
 func TestMergeCopilotHooksNewFileGetsVersion(t *testing.T) {
-	command := "opendepot assembly route --assembly assembly.json --digest " + testHookDigest + " --root a --format copilot"
+	command := "opendepot assembly route --assembly opendepot.hcl --digest " + testHookDigest + " --root a --format copilot"
 
 	out, err := mergeCopilotHooks(nil, []string{command})
 	if err != nil {
@@ -118,7 +118,7 @@ func TestMergeCopilotHooksNewFileGetsVersion(t *testing.T) {
 }
 
 func TestParseHookJSONRejectsInvalidFiles(t *testing.T) {
-	command := "opendepot assembly route --assembly assembly.json --digest " + testHookDigest + " --root a --format claude"
+	command := "opendepot assembly route --assembly opendepot.hcl --digest " + testHookDigest + " --root a --format claude"
 	for name, content := range map[string]string{
 		"truncated":        "{",
 		"trailing data":    `{"hooks":{}} x`,
@@ -134,26 +134,60 @@ func TestParseHookJSONRejectsInvalidFiles(t *testing.T) {
 	}
 }
 
-func writeRouteAssembly(t *testing.T, dir, body string) {
+// routeTestHeader is the opendepot block of the route test fixtures.
+const routeTestHeader = "opendepot {\n  registry = \"registry.example.com\"\n  targets  = [\"claude\"]\n}\n\n"
+
+// routeTestSkill returns an agent_skill block for the route test fixtures.
+func routeTestSkill(name string) string {
+	return "agent_skill \"" + name + "\" {\n  source  = \"registry.example.com/acme/" + name + "\"\n  version = \"1.0.0\"\n  scope   = \"project\"\n}\n\n"
+}
+
+// routeTestAgent returns an agent block for the route test fixtures. The workflow is the inline body of the block.
+func routeTestAgent(name, workflow string) string {
+	return "agent \"" + name + "\" {\n  source  = \"registry.example.com/acme/" + name + "\"\n  version = \"1.0.0\"\n  scope   = \"project\"\n" + workflow + "}\n\n"
+}
+
+// writeRouteAssembly writes body as opendepot.hcl and returns the digest of the workflow that body declares.
+func writeRouteAssembly(t *testing.T, dir, body string) string {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(dir, "assembly.json"), []byte(body), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, configFileName), []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
+
+	return hclDigest(t, []byte(body))
+}
+
+// hclDigest returns the digest of the workflow that opendepot.hcl raw declares.
+func hclDigest(t *testing.T, raw []byte) string {
+	t.Helper()
+	doc, err := agentassembly.ParseHCL(raw)
+	if err != nil {
+		t.Fatalf("ParseHCL: %v", err)
+	}
+
+	digest, err := agentassembly.Digest(doc)
+	if err != nil {
+		t.Fatalf("Digest: %v", err)
+	}
+
+	return digest
 }
 
 func TestRouteCommandDerivesRootFromGraph(t *testing.T) {
 	dir := t.TempDir()
-	body := `{"digest":"` + testHookDigest + `","graph":{` +
-		`"nodes":[{"id":"a","kind":"agent"},{"id":"b","kind":"agent"},{"id":"c","kind":"agent"},{"id":"s","kind":"skill"}],` +
-		`"links":[{"id":"l1","from":"a","to":"b","type":"delegates"},{"id":"l2","from":"b","to":"a","type":"retry"},{"id":"l3","from":"a","to":"s","type":"uses"},{"id":"l4","from":"b","to":"c","type":"delegates"}]}}`
-	writeRouteAssembly(t, dir, body)
+	body := routeTestHeader +
+		routeTestSkill("s") +
+		routeTestAgent("a", "  entry = true\n  uses = [\"s\"]\n  delegates \"b\" {\n    mode = \"subagent\"\n    context = \"summary\"\n  }\n") +
+		routeTestAgent("b", "  delegates \"c\" {\n    mode = \"subagent\"\n    context = \"summary\"\n  }\n  retry \"a\" {\n    max_iterations = 2\n    until = \"tests pass\"\n  }\n") +
+		routeTestAgent("c", "")
+	digest := writeRouteAssembly(t, dir, body)
 
-	cmd, err := (&app{dir: dir}).routeCommand("assembly.json", routeFormatClaude, "")
+	cmd, err := (&app{dir: dir}).routeCommand(configFileName, routeFormatClaude, "")
 	if err != nil {
 		t.Fatalf("routeCommand: %v", err)
 	}
 
-	want := hookOwnedPrefix + " --assembly assembly.json --digest " + testHookDigest + " --root a --format claude-hook"
+	want := hookOwnedPrefix + " --assembly opendepot.hcl --digest " + digest + " --root a --format claude-hook"
 	if cmd != want {
 		t.Fatalf("command = %q, want %q", cmd, want)
 	}
@@ -161,10 +195,9 @@ func TestRouteCommandDerivesRootFromGraph(t *testing.T) {
 
 func TestRouteCommandForRootWithoutLinksHasNoTarget(t *testing.T) {
 	dir := t.TempDir()
-	body := `{"digest":"` + testHookDigest + `","graph":{"nodes":[{"id":"solo","kind":"agent"}],"links":[]}}`
-	writeRouteAssembly(t, dir, body)
+	writeRouteAssembly(t, dir, routeTestHeader+routeTestAgent("solo", ""))
 
-	cmd, err := (&app{dir: dir}).routeCommand("assembly.json", routeFormatCopilot, "")
+	cmd, err := (&app{dir: dir}).routeCommand(configFileName, routeFormatCopilot, "")
 	if err != nil {
 		t.Fatalf("routeCommand: %v", err)
 	}
@@ -176,19 +209,25 @@ func TestRouteCommandForRootWithoutLinksHasNoTarget(t *testing.T) {
 
 func TestRouteCommandRejectsAmbiguousOrUnsafeRoot(t *testing.T) {
 	for name, body := range map[string]string{
-		"missing digest": `{"graph":{"nodes":[{"id":"a","kind":"agent"}],"links":[]}}`,
-		"two roots":      `{"digest":"` + testHookDigest + `","graph":{"nodes":[{"id":"a","kind":"agent"},{"id":"b","kind":"agent"}],"links":[]}}`,
-		"no agent":       `{"digest":"` + testHookDigest + `","graph":{"nodes":[{"id":"s","kind":"skill"}],"links":[]}}`,
-		"unsafe root":    `{"digest":"` + testHookDigest + `","graph":{"nodes":[{"id":"a b","kind":"agent"}],"links":[]}}`,
+		"two roots":   routeTestHeader + routeTestAgent("a", "") + routeTestAgent("b", ""),
+		"no agent":    routeTestHeader + routeTestSkill("s"),
+		"unsafe root": routeTestHeader + routeTestAgent("a b", ""),
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			writeRouteAssembly(t, dir, body)
 
-			if _, err := (&app{dir: dir}).routeCommand("assembly.json", routeFormatClaude, ""); err == nil {
+			if _, err := (&app{dir: dir}).routeCommand(configFileName, routeFormatClaude, ""); err == nil {
 				t.Fatal("routeCommand succeeded, want an error")
 			}
 		})
+	}
+}
+
+func TestRouteCommandRejectsMissingOpendepotHCL(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := (&app{dir: dir}).routeCommand(configFileName, routeFormatClaude, ""); err == nil {
+		t.Fatal("routeCommand succeeded without opendepot.hcl, want an error")
 	}
 }
 
@@ -270,15 +309,15 @@ func TestApplyWritesHookForRootWithoutLinks(t *testing.T) {
 	reg := newFakeRegistry(t)
 	publishStandard(t, reg)
 	dir := t.TempDir()
-	writeHookProject(t, dir, reg.host, `"copilot"`, "\nhook \"copilot\" {\n  assembly = \"assembly.json\"\n}\n")
-	writeRouteAssembly(t, dir, `{"digest":"`+testHookDigest+`","graph":{"nodes":[{"id":"solo","kind":"agent"}],"links":[]}}`)
+	writeHookProject(t, dir, reg.host, `"copilot"`, "\nhook \"copilot\" {}\n")
+	writeHookAssembly(t, dir, hookReviewerWorkflow(reg.host, ""))
 
 	if err := testApp(reg, dir).applyProject(context.Background(), applyOptions{}); err != nil {
 		t.Fatalf("apply: %v", err)
 	}
 
 	got := readFile(t, filepath.Join(dir, copilotHookPath))
-	if !strings.Contains(got, "--root solo") || !strings.Contains(got, `"matcher": "skill"`) || strings.Contains(got, "--to") {
+	if !strings.Contains(got, "--root reviewer") || !strings.Contains(got, `"matcher": "skill"`) || strings.Contains(got, "--to") {
 		t.Fatalf("hook for a root without links is wrong:\n%s", got)
 	}
 }
@@ -287,13 +326,14 @@ func TestApplyRejectsAmbiguousHookRoot(t *testing.T) {
 	isolateHome(t)
 	reg := newFakeRegistry(t)
 	publishStandard(t, reg)
+	reg.publish(t, kindAgent, "planner", release{version: "1.0.0", files: map[string]string{"planner.md": agentDoc}})
 	dir := t.TempDir()
-	writeHookProject(t, dir, reg.host, `"copilot"`, "\nhook \"copilot\" {\n  assembly = \"assembly.json\"\n}\n")
-	writeRouteAssembly(t, dir, `{"digest":"`+testHookDigest+`","graph":{"nodes":[{"id":"a","kind":"agent"},{"id":"b","kind":"agent"}],"links":[]}}`)
+	writeHookProject(t, dir, reg.host, `"copilot"`, "\nhook \"copilot\" {}\n")
+	writeHookAssembly(t, dir, "\nagent \"reviewer\" {\n  source  = \""+reg.host+"/acme/reviewer\"\n  version = \"1.0.0\"\n  scope   = \"project\"\n}\n\nagent \"planner\" {\n  source  = \""+reg.host+"/acme/planner\"\n  version = \"1.0.0\"\n  scope   = \"project\"\n}\n")
 
 	err := testApp(reg, dir).applyProject(context.Background(), applyOptions{})
-	if err == nil || !strings.Contains(err.Error(), "root agent") {
-		t.Fatalf("apply error = %v, want one naming the root agent", err)
+	if err == nil || !strings.Contains(err.Error(), "validation errors") {
+		t.Fatalf("apply error = %v, want one reporting the workflow validation errors", err)
 	}
 
 	assertNoWrites(t, dir)
