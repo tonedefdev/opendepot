@@ -906,6 +906,7 @@ func liveApplyDoc(t *testing.T, tc roundTripCase, doc agentassembly.Document, ag
 	}
 
 	publishRoundTrip(t, reg, files, tc)
+	publishDocNodes(t, reg, doc, tc)
 	a := testApp(reg, dir)
 	a.httpClient = &http.Client{Transport: hostRewrite{host: reg.host, base: reg.server.Client().Transport}}
 	if err := a.applyProject(context.Background(), applyOptions{}); err != nil {
@@ -919,6 +920,28 @@ func liveApplyDoc(t *testing.T, tc roundTripCase, doc agentassembly.Document, ag
 	}
 
 	return dir
+}
+
+// publishDocNodes publishes a minimal agent or skill for each doc node that publishRoundTrip did not seed, so apply can
+// resolve every ref in doc. The agent body is a minimal frontmatter file, and the skill body is skillDoc.
+func publishDocNodes(t *testing.T, reg *fakeRegistry, doc agentassembly.Document, tc roundTripCase) {
+	t.Helper()
+	seeded := map[string]bool{"public-agent": true, "worker-agent": true, "public-skill": true}
+	for _, n := range doc.Nodes {
+		name := n.Ref.Name
+		if seeded[name] {
+			continue
+		}
+
+		seeded[name] = true
+		switch n.Kind {
+		case agentassembly.KindAgent:
+			body := fmt.Sprintf("---\nname: %s\ndescription: \"%s\"\ntools: \"\"\n---\n\n# %s\n", name, n.Label, n.Label)
+			reg.publish(t, kindAgent, name, release{version: n.Ref.Version, files: map[string]string{name + filepath.Ext(tc.worker): body}})
+		case agentassembly.KindSkill:
+			reg.publish(t, kindSkill, name, release{version: n.Ref.Version, files: map[string]string{"SKILL.md": skillDoc}})
+		}
+	}
 }
 
 // liveHeadless runs the harness CLI headless in dir and returns its output. The run uses the developer's local login.
