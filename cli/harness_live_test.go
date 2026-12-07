@@ -276,16 +276,14 @@ func liveBuildBinary(t *testing.T) string {
 	return binDir
 }
 
-// liveStageConfig unzips the export for target into its own directory and copies only the HCL config and assembly.json
-// into dir. The project then starts without the archived agent files: apply refuses to overwrite an unrecorded file that
-// differs from the registry copy.
+// liveStageConfig unzips the export for target into its own directory and copies only the HCL config into dir. The
+// project then starts without the archived agent files: apply refuses to overwrite an unrecorded file that differs from
+// the registry copy.
 func liveStageConfig(t *testing.T, target, dir string) map[string][]byte {
 	t.Helper()
 	files := unzipInto(t, filepath.Join("testdata", "assembly", "roundtrip", target, "agent-export.zip"), t.TempDir())
-	for _, name := range []string{configFileName, "assembly.json"} {
-		if err := os.WriteFile(filepath.Join(dir, name), files[name], 0o644); err != nil {
-			t.Fatal(err)
-		}
+	if err := os.WriteFile(filepath.Join(dir, configFileName), files[configFileName], 0o644); err != nil {
+		t.Fatal(err)
 	}
 
 	return files
@@ -663,21 +661,16 @@ func liveAgyDelegationApply(t *testing.T) string {
 		Target: tc.target,
 	}
 
-	digest, err := agentassembly.Digest(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	raw, err := json.MarshalIndent(agentassembly.AssemblyManifest{Digest: digest, Graph: doc}, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if err := os.WriteFile(filepath.Join(dir, "assembly.json"), raw, 0o644); err != nil {
-		t.Fatal(err)
-	}
-
 	reg := newFakeRegistry(t)
+	hcl, err := agentassembly.RenderHCL(doc, tc.target, "registry.example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, configFileName), hcl, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
 	publishRoundTrip(t, reg, files, tc)
 	a := testApp(reg, dir)
 	a.httpClient = &http.Client{Transport: hostRewrite{host: reg.host, base: reg.server.Client().Transport}}
@@ -901,26 +894,17 @@ func liveApplyDoc(t *testing.T, tc roundTripCase, doc agentassembly.Document, ag
 	t.Helper()
 	stage := t.TempDir()
 	files := unzipInto(t, filepath.Join("testdata", "assembly", "roundtrip", tc.target, "agent-export.zip"), stage)
-	digest, err := agentassembly.Digest(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	raw, err := json.MarshalIndent(agentassembly.AssemblyManifest{Digest: digest, Graph: doc}, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, configFileName), files[configFileName], 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := os.WriteFile(filepath.Join(dir, "assembly.json"), raw, 0o644); err != nil {
-		t.Fatal(err)
-	}
-
 	reg := newFakeRegistry(t)
+	hcl, err := agentassembly.RenderHCL(doc, tc.target, "registry.example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, configFileName), hcl, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
 	publishRoundTrip(t, reg, files, tc)
 	a := testApp(reg, dir)
 	a.httpClient = &http.Client{Transport: hostRewrite{host: reg.host, base: reg.server.Client().Transport}}

@@ -220,7 +220,7 @@ var agentAssemblyExportTargets = []string{
 
 // handleAgentAssemblyExport serves POST /opendepot/ui/v1/assembly/agent/export. It validates the graph for export, pins
 // every reference to an exact servable version, and returns agent-assembly.zip with the rendered platform files,
-// opendepot.hcl, assembly.json, and README.md.
+// opendepot.hcl, and README.md.
 func handleAgentAssemblyExport(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Pragma", "no-cache")
@@ -326,14 +326,8 @@ func buildAgentAssemblyArchive(pinned agentassembly.Document, registryHost strin
 		return nil, fmt.Errorf("digest agent assembly: %w", err)
 	}
 
-	manifest, err := json.MarshalIndent(agentassembly.AssemblyManifest{Digest: digest, Graph: pinned}, "", "  ")
-	if err != nil {
-		return nil, fmt.Errorf("marshal agent assembly manifest: %w", err)
-	}
-
 	files = append(files,
 		agentassembly.File{Path: "opendepot.hcl", Content: hcl},
-		agentassembly.File{Path: "assembly.json", Content: append(manifest, '\n')},
 		agentassembly.File{Path: "README.md", Content: []byte(agentAssemblyReadme(digest, pinned.Target))},
 	)
 
@@ -454,7 +448,7 @@ var agentAssemblyHooks = map[string]agentAssemblyHook{
     ]
   }
 }`,
-		payload: "The route reads the delegation target from toolCall.args.TypeName and the skill file from toolCall.args.Path. Antigravity runs the hook from the .agents directory, so the command passes --assembly ../assembly.json, relative to that directory.",
+		payload: "The route reads the delegation target from toolCall.args.TypeName and the skill file from toolCall.args.Path. Antigravity runs the hook from the .agents directory, so the command passes --assembly ../opendepot.hcl, relative to that directory.",
 		deny:    `{"decision": "deny", "reason": "..."}`,
 		trust:   "Trust prompt behavior for the Antigravity hook is unverified; check Antigravity if it asks.",
 		label:   "verified with the real model (Step 16b) and payload replay (Step 16a) (delegation and skill)",
@@ -471,12 +465,13 @@ Target: %s
 ## Install
 
 Copy the platform agent files in this archive into your repository, following the path of each file. Copy
-opendepot.hcl into the directory where you run OpenDepot, and keep assembly.json next to it.
+opendepot.hcl into the directory where you run OpenDepot. The file holds the agent workflow and its digest is computed
+from that workflow alone.
 
 ## Wire the route
 
-The harness hook runs opendepot assembly route for each delegation and skill read. The hook passes the digest from
-assembly.json, the root agent ID, and the harness format. The command reads the caller and the target from the hook
+The harness hook runs opendepot assembly route for each delegation and skill read. The hook passes the digest for
+opendepot.hcl, the root agent ID, and the harness format. The command reads the caller and the target from the hook
 payload on stdin and returns whether the call is allowed. Send each delegation and skill read through the route
 before the agent runs it.
 %s`, digest, target, agentAssemblyHookSection(digest, target))
@@ -491,9 +486,9 @@ func agentAssemblyHookSection(digest, target string) string {
 	}
 
 	// Antigravity runs the hook from the hook directory, so the assembly path is relative to it.
-	assemblyPath := "assembly.json"
+	assemblyPath := "opendepot.hcl"
 	if target == agentassembly.TargetAntigravity {
-		assemblyPath = "../assembly.json"
+		assemblyPath = "../opendepot.hcl"
 	}
 
 	command := fmt.Sprintf("opendepot assembly route --assembly %s --digest %s --root <root> --format %s", assemblyPath, digest, hook.format)
@@ -517,7 +512,7 @@ file, so <root> is only a placeholder in this README:
 
 The route arguments are:
 
-- --assembly: the path to the assembly.json that apply wrote.
+- --assembly: the path to the opendepot.hcl that the route reads in memory.
 - --digest: the digest recorded at apply. Hook formats require it and deny when it is empty.
 - --root: the root agent ID, the caller when a hook payload has no agent identity.
 - --format: the hook format for the harness.

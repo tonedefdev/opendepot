@@ -150,10 +150,8 @@ func TestLiveHarnessMockHookRoute(t *testing.T) {
 			stage := t.TempDir()
 			files := unzipInto(t, filepath.Join("testdata", "assembly", "roundtrip", tc.target, "agent-export.zip"), stage)
 			dir := t.TempDir()
-			for _, name := range []string{configFileName, "assembly.json"} {
-				if err := os.WriteFile(filepath.Join(dir, name), files[name], 0o644); err != nil {
-					t.Fatal(err)
-				}
+			if err := os.WriteFile(filepath.Join(dir, configFileName), files[configFileName], 0o644); err != nil {
+				t.Fatal(err)
 			}
 
 			reg := newFakeRegistry(t)
