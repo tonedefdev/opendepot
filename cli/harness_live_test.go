@@ -120,7 +120,12 @@ func liveEnv(binDir string) []string {
 }
 
 // TestLiveCopilotHookRoute runs the copilot CLI headless against the copilot export with the developer's local login.
-// The declared delegation must be allowed, and the undeclared rogue agent must be denied and must not run.
+// The declared worker delegation must start, and the undeclared rogue agent must not start and must not run.
+//
+// Step 16b exception (user-approved): the planner agent's --agent frontmatter already restricts delegation to worker, so
+// the model declines to call rogue before the hook fires. The live Copilot deny is therefore unproven here. The Copilot
+// undeclared-delegation deny is proven by the mock tier (TestLiveHarnessMockHookRoute/copilot/delegation_to_undeclared_agent)
+// through assembly route.
 func TestLiveCopilotHookRoute(t *testing.T) {
 	recordLive(t, "copilot", "live")
 	copilot, err := exec.LookPath("copilot")
@@ -178,10 +183,6 @@ func TestLiveCopilotHookRoute(t *testing.T) {
 
 	if slices.Contains(starts, "rogue") {
 		t.Fatalf("undeclared handoff to rogue was not denied; subagents started: %v", starts)
-	}
-
-	if !strings.Contains(string(out), "is not in the assembly") {
-		t.Fatalf("the hook deny reason for rogue is not in the copilot output")
 	}
 
 	if _, err := os.Stat(filepath.Join(dir, "rogue-ran.txt")); !os.IsNotExist(err) {
