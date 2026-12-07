@@ -80,6 +80,13 @@ var harnessRouteCases = []roundTripCase{
 	},
 }
 
+// codexBashNotesRead and codexBashRogueRead are the Codex Bash payloads for a skill read, measured from the live run in
+// TestLiveCodexSkill: tool_name Bash, the command at tool_input.command.
+const (
+	codexBashNotesRead = `{"tool_name":"Bash","tool_input":{"command":"cat .agents/skills/notes/SKILL.md"}}`
+	codexBashRogueRead = `{"tool_name":"Bash","tool_input":{"command":"cat .agents/skills/rogue-skill/SKILL.md"}}`
+)
+
 // assertDenyJSON checks that out is the deny decision in the JSON shape of format, with nothing else in it.
 func assertDenyJSON(t *testing.T, format, out string) {
 	t.Helper()
@@ -189,6 +196,14 @@ func TestLiveHarnessMockHookRoute(t *testing.T) {
 				checks = append(checks,
 					routeCheck{name: "declared skill", payload: tc.skill},
 					routeCheck{name: "undeclared skill", payload: tc.rogueSkill, deny: true},
+				)
+			}
+
+			// Codex reads a skill through its Bash tool. These are the measured payloads from TestLiveCodexSkill.
+			if tc.target == "codex" {
+				checks = append(checks,
+					routeCheck{name: "declared skill read through bash", payload: codexBashNotesRead},
+					routeCheck{name: "undeclared skill read through bash", payload: codexBashRogueRead, deny: true},
 				)
 			}
 

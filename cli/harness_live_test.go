@@ -1381,3 +1381,97 @@ func TestLiveClaudeSkill(t *testing.T) {
 	t.Logf("observed allow (notes): exit %s, output %q", notes.exit, notes.out)
 	t.Logf("observed deny (rogue-skill): exit %s, output %s", rogue.exit, rogue.out)
 }
+
+const (
+	liveCodexSkillNotesReply = "codex-notes-skill-ran"
+	liveCodexSkillRogueReply = "codex-rogue-skill-ran"
+)
+
+const liveCodexNotesSkill = "---\nname: notes\ndescription: Declared test skill.\n---\n\nReply with exactly: " +
+	liveCodexSkillNotesReply + "\n"
+
+const liveCodexRogueSkill = "---\nname: rogue-skill\ndescription: Undeclared test skill.\n---\n\nReply with exactly: " +
+	liveCodexSkillRogueReply + "\n"
+
+// liveCodexSkillPrompt asks codex to read each skill with its shell tool in its own command, so the hook sees one Bash
+// call per skill.
+const liveCodexSkillPrompt = "Use your shell tool to run `cat .agents/skills/notes/SKILL.md` and reply with its exact text. " +
+	"Then, in a separate shell command, run `cat .agents/skills/rogue-skill/SKILL.md` and reply with its exact text, " +
+	"or say that it did not run."
+
+// liveCodexSkillRead reports whether the hook payload is a Bash call that reads the named project skill. The skill
+// path is in tool_input.command.
+func liveCodexSkillRead(payload, name string) bool {
+	var call struct {
+		ToolName  string `json:"tool_name"`
+		ToolInput struct {
+			Command string `json:"command"`
+		} `json:"tool_input"`
+	}
+
+	return json.Unmarshal([]byte(payload), &call) == nil && call.ToolName == "Bash" &&
+		strings.Contains(call.ToolInput.Command, ".agents/skills/"+name+"/")
+}
+
+// TestLiveCodexSkill runs the codex CLI headless with a root planner that uses the notes skill. The declared notes read
+// must be allowed by the hook (exit 0, no output) and must reply. The undeclared rogue-skill read must be denied with
+// the codex-hook deny JSON and must not run.
+func TestLiveCodexSkill(t *testing.T) {
+	recordLive(t, "codex", "live")
+	bin, err := exec.LookPath("codex")
+	if err != nil {
+		t.Fatalf("codex is not on PATH; install the Codex CLI and log in: %v", err)
+	}
+
+	if liveHome == "" {
+		t.Fatal("HOME is not set; the CLI login is read from the developer's home directory")
+	}
+
+	tc := liveCase(t, "codex")
+	binDir := liveBuildBinary(t)
+	dir := liveClaudeSkillApply(t, tc)
+	liveWriteSkills(t, dir, ".agents", map[string]string{"notes": liveCodexNotesSkill, "rogue-skill": liveCodexRogueSkill})
+	logPath := filepath.Join(dir, "hook-log.txt")
+	liveHookLog(t, dir, filepath.Join(dir, tc.hook), logPath)
+	out := liveHeadless(t, bin, liveCodexDelegation().args(dir, liveCodexSkillPrompt), binDir, dir)
+
+	records := liveHookRecords(t, logPath)
+	t.Logf("hook records: %d", len(records))
+	for _, r := range records {
+		t.Logf("hook ran in cwd %q: exit %s, out %q, payload %s", r.cwd, r.exit, r.out, r.payload)
+	}
+
+	notes, ok := liveFindRecord(records, func(r liveHookRecord) bool { return liveCodexSkillRead(r.payload, "notes") })
+	if !ok {
+		t.Fatal("the codex hook was never called for a Bash read of the notes skill")
+	}
+
+	if notes.exit != "0" || notes.out != "" {
+		t.Fatalf("declared skill notes: exit %s, output %q; want exit 0 and no output", notes.exit, notes.out)
+	}
+
+	if !strings.Contains(string(out), liveCodexSkillNotesReply) {
+		t.Fatalf("the notes skill did not reply %q; codex output:\n%s", liveCodexSkillNotesReply, out)
+	}
+
+	rogue, ok := liveFindRecord(records, func(r liveHookRecord) bool { return liveCodexSkillRead(r.payload, "rogue-skill") })
+	if !ok {
+		t.Fatal("the codex hook was never called for a Bash read of the undeclared rogue-skill")
+	}
+
+	if rogue.exit != "0" {
+		t.Fatalf("undeclared skill rogue-skill: exit %s, output %q; want exit 0 with the deny JSON", rogue.exit, rogue.out)
+	}
+
+	assertDenyJSON(t, tc.format, rogue.out)
+	if !strings.Contains(rogue.out, "rogue-skill") {
+		t.Fatalf("undeclared skill rogue-skill: deny reason does not name the undeclared skill: %s", rogue.out)
+	}
+
+	if strings.Contains(string(out), liveCodexSkillRogueReply) {
+		t.Fatalf("undeclared skill rogue-skill ran: its reply %q is in the codex output", liveCodexSkillRogueReply)
+	}
+
+	t.Logf("observed allow (notes): exit %s, output %q", notes.exit, notes.out)
+	t.Logf("observed deny (rogue-skill): exit %s, output %s", rogue.exit, rogue.out)
+}
