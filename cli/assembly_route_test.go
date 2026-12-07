@@ -1754,6 +1754,47 @@ func TestRouteRefusesOversizedAssembly(t *testing.T) {
 	}
 }
 
+func TestRouteJevRefusesUnsafeProjectBeforeNetwork(t *testing.T) {
+	const validProject = "opendepot {\n  registry = \"registry.example.com\"\n}\n"
+	cases := map[string]func(t *testing.T, path string){
+		"symlinked": func(t *testing.T, path string) {
+			target := filepath.Join(t.TempDir(), configFileName)
+			if err := os.WriteFile(target, []byte(validProject), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := os.Symlink(target, path); err != nil {
+				t.Skipf("symlinks unsupported: %v", err)
+			}
+		},
+		"oversized": func(t *testing.T, path string) {
+			if err := os.WriteFile(path, bytes.Repeat([]byte("#"), maxAssemblyBytes+1), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+
+	for name, setup := range cases {
+		t.Run(name, func(t *testing.T) {
+			var calls atomic.Int32
+			a, host := jevServer(t, http.StatusOK, `{"proceed":false,"reason":"stop"}`, &calls, nil)
+			setup(t, a.path(configFileName))
+
+			opts := routeOpts(t, writeAssembly(t, routeDoc()), routeWorker, routePlanner)
+			opts.jev = true
+			opts.registry = host
+			code, err := a.runAssemblyRoute(context.Background(), opts)
+			if code != routeExitError || err == nil {
+				t.Fatalf("code = %d, err = %v; want routeExitError for an unsafe project", code, err)
+			}
+
+			if calls.Load() != 0 {
+				t.Fatalf("registry was contacted %d times; want 0", calls.Load())
+			}
+		})
+	}
+}
+
 func TestRouteJevTimeoutIsAtMostThreeSeconds(t *testing.T) {
 	if routeJevTimeout > 3*time.Second {
 		t.Fatalf("jev timeout %v must be at most 3s", routeJevTimeout)

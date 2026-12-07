@@ -157,8 +157,13 @@ type hookEntry struct {
 }
 
 func loadConfig(path string) (*project, error) {
+	raw, err := readBoundedAssemblyFile(path)
+	if err != nil {
+		return nil, err
+	}
+
 	parser := hclparse.NewParser()
-	file, diags := parser.ParseHCLFile(path)
+	file, diags := parser.ParseHCL(raw, path)
 	if diags.HasErrors() {
 		return nil, fmt.Errorf("parse %s: %s", path, diags.Error())
 	}
