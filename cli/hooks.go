@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -52,7 +51,7 @@ func (a *app) routeCommand(assembly, format, runDir string) (string, error) {
 		return "", err
 	}
 
-	raw, err := os.ReadFile(a.path(assembly))
+	raw, err := readBoundedAssemblyFile(a.path(assembly))
 	if err != nil {
 		return "", fmt.Errorf("read assembly %s: %w", assembly, err)
 	}

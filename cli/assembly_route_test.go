@@ -1730,6 +1730,30 @@ func TestLoadRouteStateRefusesSymlinkedFile(t *testing.T) {
 	}
 }
 
+func TestRouteRefusesSymlinkedAssembly(t *testing.T) {
+	link := filepath.Join(t.TempDir(), configFileName)
+	if err := os.Symlink(writeAssembly(t, routeDoc()), link); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+
+	code, err := routeApp(t).runAssemblyRoute(context.Background(), routeOpts(t, link, routePlanner, routeWorker))
+	if code != routeExitError || err == nil {
+		t.Fatalf("code = %d, err = %v; want routeExitError for a symlinked assembly", code, err)
+	}
+}
+
+func TestRouteRefusesOversizedAssembly(t *testing.T) {
+	path := writeAssembly(t, routeDoc())
+	if err := os.WriteFile(path, bytes.Repeat([]byte("#"), maxAssemblyBytes+1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	code, err := routeApp(t).runAssemblyRoute(context.Background(), routeOpts(t, path, routePlanner, routeWorker))
+	if code != routeExitError || err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Fatalf("code = %d, err = %v; want routeExitError with a size refusal", code, err)
+	}
+}
+
 func TestRouteJevTimeoutIsAtMostThreeSeconds(t *testing.T) {
 	if routeJevTimeout > 3*time.Second {
 		t.Fatalf("jev timeout %v must be at most 3s", routeJevTimeout)

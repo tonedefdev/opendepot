@@ -32,6 +32,7 @@ const (
 	maxRouteStateBytes     = 1 << 20
 	maxRouteHandoffBody    = 1 << 20
 	maxRoutePayloadBytes   = 1 << 20
+	maxAssemblyBytes       = 1 << 20
 	routeFormatText        = "text"
 	routeFormatCopilot     = "copilot-hook"
 	routeFormatClaude      = "claude-hook"
@@ -216,7 +217,7 @@ func (a *app) runAssemblyRoute(ctx context.Context, opts routeOptions) (int, err
 		return routeExitError, fmt.Errorf("assembly route: unknown --format %q", opts.format)
 	}
 
-	raw, err := os.ReadFile(opts.assembly)
+	raw, err := readBoundedAssemblyFile(opts.assembly)
 	if err != nil {
 		return routeExitError, fmt.Errorf("assembly route: read assembly: %w", err)
 	}
@@ -870,6 +871,31 @@ func loadRouteState(path string) (agentassembly.RouteState, error) {
 	}
 
 	return state, nil
+}
+
+// readBoundedAssemblyFile reads an opendepot.hcl file. The path must not be a symlink, and the read stops one byte past
+// the limit so an oversized file is refused without being read whole.
+func readBoundedAssemblyFile(path string) ([]byte, error) {
+	if err := refuseSymlinkedPath(path); err != nil {
+		return nil, err
+	}
+
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, maxAssemblyBytes+1))
+	if err != nil {
+		return nil, err
+	}
+
+	if len(raw) > maxAssemblyBytes {
+		return nil, fmt.Errorf("assembly %s is too large; the limit is %d bytes", path, maxAssemblyBytes)
+	}
+
+	return raw, nil
 }
 
 // refuseSymlinkedPath refuses path when an existing component of it, or of its parent, is a symlink.

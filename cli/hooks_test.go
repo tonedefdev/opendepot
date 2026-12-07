@@ -231,6 +231,32 @@ func TestRouteCommandRejectsMissingOpendepotHCL(t *testing.T) {
 	}
 }
 
+func TestRouteCommandRefusesSymlinkedOpendepotHCL(t *testing.T) {
+	dir := t.TempDir()
+	outside := t.TempDir()
+	writeRouteAssembly(t, outside, routeTestHeader+routeTestAgent("a", ""))
+	if err := os.Symlink(filepath.Join(outside, configFileName), filepath.Join(dir, configFileName)); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+
+	if _, err := (&app{dir: dir}).routeCommand(configFileName, routeFormatClaude, ""); err == nil {
+		t.Fatal("routeCommand succeeded through a symlinked opendepot.hcl, want an error")
+	}
+}
+
+func TestRouteCommandRefusesOversizedOpendepotHCL(t *testing.T) {
+	dir := t.TempDir()
+	body := routeTestHeader + routeTestAgent("a", "") + "# " + strings.Repeat("x", maxAssemblyBytes) + "\n"
+	if err := os.WriteFile(filepath.Join(dir, configFileName), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := (&app{dir: dir}).routeCommand(configFileName, routeFormatClaude, "")
+	if err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Fatalf("routeCommand error = %v, want a size refusal", err)
+	}
+}
+
 func TestHookRootCountsOnlyDelegatesLinks(t *testing.T) {
 	agents := func(ids ...string) []agentassembly.Node {
 		nodes := make([]agentassembly.Node, 0, len(ids))
