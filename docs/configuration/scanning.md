@@ -276,7 +276,7 @@ scanning:
     schedule: "0 2 * * *"
     image:
       repository: aquasec/trivy
-      tag: "0.70.0"
+      tag: "0.77.0"
 ```
 
 ## Provider Source Repository Resolution
