@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -535,17 +536,32 @@ func skillFromPath(p string) (string, bool) {
 // SKILL.md with a shell command, and the others are the project folders of the other harnesses.
 var shellSkillDirs = []string{".agents", ".codex", ".grok", ".claude"}
 
+// shellSkillMentions are the lowercase fragments that tie a shell command or word to a skill read.
+var shellSkillMentions = []string{".agents", ".codex", ".grok", ".claude", "skills", "skill.md"}
+
 // skillsFromCommand returns the skill names that a shell command reads from a skills directory under one of
 // shellSkillDirs. A command with no such path returns no names. A path that does not resolve to one concrete skill name,
-// such as a glob, a variable, a parent reference, or a listing of the skills directory, returns a reason to deny.
+// such as a glob, a shell expansion, a parent reference, a directory change, or a listing of the skills directory,
+// returns a reason to deny.
 func skillsFromCommand(cmd string) ([]string, string) {
-	var names []string
-	tokens := strings.FieldsFunc(cmd, func(r rune) bool {
-		return unicode.IsSpace(r) || strings.ContainsRune("'\"|;&()<>=`", r)
-	})
+	if containsFold(cmd, "skills", "skill.md") && strings.ContainsAny(cmd, "$`{}*?[") {
+		return nil, "hook payload command reads a skills path that does not name one skill through a shell expansion or glob; the route fails closed"
+	}
 
-	for _, tok := range tokens {
-		segs := strings.Split(tok, "/")
+	words := shellWords(cmd)
+	changesDir := slices.ContainsFunc(words, func(w string) bool { return w == "cd" || w == "pushd" || w == "popd" })
+	if changesDir && slices.ContainsFunc(words, func(w string) bool { return containsFold(w, shellSkillMentions...) }) {
+		return nil, "hook payload command changes directory into a skills path that does not name one skill; the route fails closed"
+	}
+
+	mentions := containsFold(cmd, shellSkillMentions...)
+	var names []string
+	for _, w := range words {
+		if mentions && slices.Contains(strings.Split(w, "/"), "..") {
+			return nil, "hook payload command uses a parent reference near a skills path that does not name one skill; the route fails closed"
+		}
+
+		segs := strings.Split(path.Clean(w), "/")
 		for i := 1; i < len(segs); i++ {
 			if !strings.EqualFold(segs[i], "skills") || !slices.ContainsFunc(shellSkillDirs, func(d string) bool {
 				return strings.EqualFold(segs[i-1], d)
@@ -553,7 +569,7 @@ func skillsFromCommand(cmd string) ([]string, string) {
 				continue
 			}
 
-			if strings.ContainsAny(tok, "$*?[") || strings.Contains(tok, "..") || i+1 >= len(segs) || segs[i+1] == "" || segs[i+1] == "." {
+			if i+1 >= len(segs) {
 				return nil, "hook payload command reads a skills path that does not name one skill; the route fails closed"
 			}
 
@@ -562,6 +578,69 @@ func skillsFromCommand(cmd string) ([]string, string) {
 	}
 
 	return names, ""
+}
+
+// shellWords splits a command into the words a shell passes to a program. Unquoted whitespace and the operators
+// | ; & ( ) < > = end a word. Single quotes, double quotes, and backslashes are removed as the shell removes them, so a
+// word holds the text the program receives. An unquoted $ or backtick is kept as written and is denied by the caller.
+func shellWords(cmd string) []string {
+	var words []string
+	var word strings.Builder
+	inWord := false
+	var quote rune
+	rs := []rune(cmd)
+
+	for i := 0; i < len(rs); i++ {
+		r := rs[i]
+		switch {
+		case quote == '\'':
+			if r == '\'' {
+				quote = 0
+			} else {
+				word.WriteRune(r)
+			}
+		case quote == '"':
+			switch {
+			case r == '"':
+				quote = 0
+			case r == '\\' && i+1 < len(rs) && strings.ContainsRune("\"\\$`", rs[i+1]):
+				i++
+				word.WriteRune(rs[i])
+			default:
+				word.WriteRune(r)
+			}
+		case r == '\\':
+			inWord = true
+			if i+1 < len(rs) {
+				i++
+				word.WriteRune(rs[i])
+			}
+		case r == '\'' || r == '"':
+			quote = r
+			inWord = true
+		case unicode.IsSpace(r) || strings.ContainsRune("|;&()<>=", r):
+			if inWord {
+				words = append(words, word.String())
+				word.Reset()
+				inWord = false
+			}
+		default:
+			inWord = true
+			word.WriteRune(r)
+		}
+	}
+
+	if inWord {
+		words = append(words, word.String())
+	}
+
+	return words
+}
+
+// containsFold reports whether s contains any of subs, compared without regard to case. The subs must be lowercase.
+func containsFold(s string, subs ...string) bool {
+	lower := strings.ToLower(s)
+	return slices.ContainsFunc(subs, func(sub string) bool { return strings.Contains(lower, sub) })
 }
 
 // looksLikeDelegation reports whether a tool name reads like a subagent or skill call. Such a name that the route does
