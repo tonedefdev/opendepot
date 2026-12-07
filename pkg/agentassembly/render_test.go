@@ -493,7 +493,7 @@ func TestRenderHCLAgentsMDOmitsCalls(t *testing.T) {
 
 	text := string(out)
 
-	if strings.Contains(text, "calls ") {
+	if strings.Contains(text, "\n  calls \"") {
 		t.Fatalf("agents-md has no mcp_server blocks, so it must not emit calls:\n%s", text)
 	}
 

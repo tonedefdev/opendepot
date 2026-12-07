@@ -121,7 +121,6 @@ func TestCanonicalLinkID(t *testing.T) {
 }
 
 func mustDigest(t *testing.T, doc Document) string {
-
 	t.Helper()
 
 	digest, err := Digest(doc)

@@ -493,6 +493,49 @@ func TestRefUnresolvedDiagnostic(t *testing.T) {
 	}
 }
 
+// TestValidateExportRejectsDuplicateLinkTuple checks that a second link of the same type between the same two nodes is
+// refused before any rule runs, even when its UI link ID or mode differs. Such a link would share a canonical ID, so
+// Digest and ParseHCL could not agree on the document.
+func TestValidateExportRejectsDuplicateLinkTuple(t *testing.T) {
+	tests := []struct {
+		name string
+		link Link
+	}{
+		{"same uses pair with a different link id", Link{ID: "uses-notes-again", From: testPlanner, To: testNotes, Type: LinkUses}},
+		{"same delegates pair with a different link id", Link{
+			ID: "delegate-worker-again", From: testPlanner, To: testWorker, Type: LinkDelegates,
+			Mode: ModeHandoff, Context: ContextSummary,
+		}},
+		{"same delegates pair with a different mode", Link{
+			ID: testDelegate + "-parallel", From: testPlanner, To: testWorker, Type: LinkDelegates,
+			Mode: ModeParallel, Context: ContextSummary,
+		}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			doc := baseDoc()
+			doc.Links = append(doc.Links, tt.link)
+
+			_, err := ValidateExport(doc, Options{})
+			if !errors.Is(err, ErrInvalidDocument) {
+				t.Fatalf("want ErrInvalidDocument, got %v", err)
+			}
+		})
+	}
+}
+
+// TestValidateAllowsDifferentLinkTypesBetweenSameNodes checks that the duplicate rule is per type: a uses link and a
+// delegates link may connect the same two nodes.
+func TestValidateAllowsDifferentLinkTypesBetweenSameNodes(t *testing.T) {
+	doc := baseDoc()
+	doc.Links = append(doc.Links, Link{ID: "uses-worker", From: testPlanner, To: testWorker, Type: LinkUses})
+
+	if _, err := ValidateExport(doc, Options{}); err != nil {
+		t.Fatalf("ValidateExport: %v", err)
+	}
+}
+
 func TestValidateStructuralErrors(t *testing.T) {
 	tests := []struct {
 		name   string

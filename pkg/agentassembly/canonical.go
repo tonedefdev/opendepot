@@ -42,8 +42,8 @@ func Digest(doc Document) (string, error) {
 
 // CanonicalLinkID returns the ID of a link that is derived from its structure: its type, its source node, and its
 // target node, joined by colons. ParseHCL gives each link this ID, so a link in a parsed document has the same ID on
-// every machine. The ID is unique because RenderHCL and ParseHCL reject a second link of the same type between the
-// same two nodes.
+// every machine. The ID is unique because Validate, ValidateExport, and ParseHCL reject a second link of the same type
+// between the same two nodes.
 func CanonicalLinkID(l Link) string {
 	return l.Type + ":" + l.From + ":" + l.To
 }
