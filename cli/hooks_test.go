@@ -79,7 +79,7 @@ func TestCodexHookMatcherIncludesDelegationTool(t *testing.T) {
 		t.Fatalf("merge: %v", err)
 	}
 
-	if want := `"matcher": "Agent|Skill|collaborationspawn_agent"`; !strings.Contains(string(out), want) {
+	if want := `"matcher": "Agent|Skill|Bash|collaborationspawn_agent"`; !strings.Contains(string(out), want) {
 		t.Fatalf("codex hook file missing %q:\n%s", want, out)
 	}
 }
