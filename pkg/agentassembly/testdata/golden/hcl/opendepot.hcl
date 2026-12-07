@@ -25,6 +25,29 @@ agent "planner" {
   source  = "registry.example.com/acme/release-planner"
   version = "1.2.0"
   scope   = "project"
+  entry   = true
+  uses    = ["release-notes"]
+
+  delegates "reviewer" {
+    mode    = "subagent"
+    context = "summary"
+  }
+
+  delegates "scanner" {
+    mode    = "parallel"
+    context = "outputs"
+    outputs = ["findings"]
+    group   = "research"
+  }
+
+  delegates "writer" {
+    mode    = "handoff"
+    context = "task-only"
+  }
+
+  calls "github" {
+    tools = ["get_pull_request", "list_issues"]
+  }
 }
 
 agent_skill "release-notes" {
@@ -37,6 +60,13 @@ agent "reviewer" {
   source  = "registry.example.com/acme/code-reviewer"
   version = "2.0.1"
   scope   = "project"
+
+  retry "planner" {
+    max_iterations = 3
+    until          = "all review comments are resolved"
+  }
+
+  calls "files" {}
 }
 
 agent "scanner" {
@@ -49,8 +79,7 @@ agent "writer" {
   source  = "registry.example.com/acme/release-writer"
   version = "1.0.0"
   scope   = "project"
+  uses    = ["changelog"]
 }
 
-hook "copilot" {
-  assembly = "assembly.json"
-}
+hook "copilot" {}

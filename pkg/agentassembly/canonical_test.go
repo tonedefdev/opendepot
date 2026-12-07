@@ -65,14 +65,18 @@ func TestDigestChangesWithContent(t *testing.T) {
 	want := mustDigest(t, baseDoc())
 
 	changes := map[string]func(d *Document){
-		"label":          func(d *Document) { findNode(d, testWorker).Label = "Other" },
+		"entry":          func(d *Document) { findNode(d, testWorker).Entry = true },
 		"max iterations": func(d *Document) { findLink(d, testRetryID).MaxIterations = 4 },
+		"until":          func(d *Document) { findLink(d, testRetryID).Until = "reviews pass" },
 		"tools":          func(d *Document) { findLink(d, "calls-github").Tools = []string{"other"} },
 		"target":         func(d *Document) { d.Target = TargetClaude },
 		"tutorial":       func(d *Document) { d.Tutorial = true },
-		"decision": func(d *Document) {
-			findLink(d, testDelegate).Decision = &Decision{DecidedBy: DecidedByJev, Model: "m"}
+		"mode":           func(d *Document) { findLink(d, testDelegate).Mode = ModeHandoff },
+		"context":        func(d *Document) { findLink(d, testDelegate).Context = ContextTaskOnly },
+		"outputs": func(d *Document) {
+			findLink(d, testDelegate).Outputs = []string{"findings"}
 		},
+		"group": func(d *Document) { findLink(d, testDelegate).Group = testGroup },
 	}
 
 	for name, mutate := range changes {
@@ -85,22 +89,39 @@ func TestDigestChangesWithContent(t *testing.T) {
 	}
 }
 
-func TestDigestNormalizesTimeZone(t *testing.T) {
-	when := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
-	local := when.In(time.FixedZone("UTC-8", -8*60*60))
+func TestDigestIgnoresLabelDecisionAndLinkID(t *testing.T) {
+	want := mustDigest(t, baseDoc())
 
-	a := baseDoc()
-	findLink(&a, testDelegate).Decision = &Decision{DecidedBy: DecidedByJev, DecidedAt: when}
+	doc := baseDoc()
+	findNode(&doc, testWorker).Label = "Other"
+	findNode(&doc, testGitHub).Label = "GitHub (UI)"
+	findLink(&doc, testDelegate).Decision = &Decision{
+		DecidedBy:     DecidedByJev,
+		Model:         "gpt-6-luna",
+		Probabilities: Probabilities{Subagent: 0.8, Handoff: 0.1, Parallel: 0.1},
+		Confidence:    0.8,
+		DecidedAt:     time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC),
+	}
 
-	b := baseDoc()
-	findLink(&b, testDelegate).Decision = &Decision{DecidedBy: DecidedByJev, DecidedAt: local}
+	for i := range doc.Links {
+		doc.Links[i].ID = "ui-" + doc.Links[i].ID + "-7f3a"
+	}
 
-	if mustDigest(t, a) != mustDigest(t, b) {
-		t.Fatal("the same instant in two zones must produce the same digest")
+	if got := mustDigest(t, doc); got != want {
+		t.Fatalf("label, decision, and link ID must not change the digest: %s != %s", got, want)
+	}
+}
+
+func TestCanonicalLinkID(t *testing.T) {
+	l := Link{ID: "anything", From: testPlanner, To: testWorker, Type: LinkDelegates}
+
+	if got, want := CanonicalLinkID(l), "delegates:planner:worker"; got != want {
+		t.Fatalf("CanonicalLinkID = %q, want %q", got, want)
 	}
 }
 
 func mustDigest(t *testing.T, doc Document) string {
+
 	t.Helper()
 
 	digest, err := Digest(doc)
