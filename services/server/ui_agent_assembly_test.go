@@ -934,7 +934,7 @@ func TestAgentAssemblyReadmeHookPerTarget(t *testing.T) {
 	}{
 		{agentassembly.TargetCopilot, ".github/hooks/opendepot.json", "copilot-hook", "verified with the real model (Step 16b) and payload replay (Step 16a) (delegation; skill not verified)", "Headless runs need --trust-folder for the repo hooks to load. Interactive trust prompts are not checked; check the Copilot CLI if it asks."},
 		{agentassembly.TargetClaude, ".claude/settings.json", "claude-hook", "verified with the real model (Step 16b) and payload replay (Step 16a) (delegation and skill)", "Trust prompt behavior for the Claude Code hook is unverified; check Claude Code if it asks."},
-		{agentassembly.TargetCodex, ".codex/hooks.json", "claude-hook", "payload replay (Step 16a) PASS; live gate (16b) PASS; worker spawn not observed", "Run /hooks in Codex to review and trust the hook before it runs."},
+		{agentassembly.TargetCodex, ".codex/hooks.json", "claude-hook", "verified with the real model (Step 16b) and payload replay (Step 16a) (delegation and skill)", "Run /hooks in Codex to review and trust the hook before it runs."},
 		{agentassembly.TargetGrok, ".grok/hooks/opendepot.json", "grok-hook", "verified with the real model (Step 16b) and payload replay (Step 16a) (delegation and skill)", "Run /hooks-trust in Grok to trust the hook before it runs."},
 		{agentassembly.TargetAntigravity, ".agents/hooks.json", "antigravity-hook", "verified with the real model (Step 16b) and payload replay (Step 16a) (delegation and skill)", "Trust prompt behavior for the Antigravity hook is unverified; check Antigravity if it asks."},
 	}

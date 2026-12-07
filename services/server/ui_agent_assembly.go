@@ -421,7 +421,7 @@ var agentAssemblyHooks = map[string]agentAssemblyHook{
 		payload: "The route reads the delegation target from tool_input.agent_type.",
 		deny:    `{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "..."}}`,
 		trust:   "Run /hooks in Codex to review and trust the hook before it runs.",
-		label:   "payload replay (Step 16a) PASS; live gate (16b) PASS; worker spawn not observed",
+		label:   "verified with the real model (Step 16b) and payload replay (Step 16a) (delegation and skill)",
 	},
 	agentassembly.TargetGrok: {
 		path:   ".grok/hooks/opendepot.json",
