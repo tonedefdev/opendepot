@@ -174,7 +174,7 @@ export function buildAgentConfigSnippet({ kind, namespace, name, registryHost, l
   const escapedName = escapeHclString(name);
   const escapedNamespace = escapeHclString(namespace);
   const escapedRegistryHost = escapeHclString(registryHost);
-  const hookBlock = target === "agents-md" ? "" : `\nhook "${target}" {\n  assembly = "assembly.json"\n}\n`;
+  const hookBlock = target === "agents-md" ? "" : `\nhook "${target}" {}\n`;
 
   return `opendepot {
   targets = ["${target}"]
