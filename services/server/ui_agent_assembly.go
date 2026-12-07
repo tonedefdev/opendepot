@@ -412,7 +412,7 @@ var agentAssemblyHooks = map[string]agentAssemblyHook{
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Agent|Skill|collaborationspawn_agent",
+        "matcher": "Agent|Skill|Bash|collaborationspawn_agent",
         "hooks": [{"type": "command", "command": "%[1]s"}]
       }
     ]
