@@ -23,7 +23,7 @@ import (
 // Task and Agent, so a mock row would repeat that check. The Claude skill payload is
 // measured from a live claude run: tool_name Skill, target at tool_input.skill. The Codex skill row is a
 // route-contract fixture, not a measured payload: a headless codex run exposed no skill tool and read SKILL.md with
-// Bash, so no Codex skill payload exists to measure.
+// Bash, so no Codex Skill-tool payload exists to measure.
 var harnessRouteCases = []roundTripCase{
 	{
 		target:     "copilot",
