@@ -101,6 +101,9 @@ type ProviderDefaults struct {
 	// overrides the top-level global versionHistoryLimit.
 	// +kubebuilder:validation:Minimum=0
 	VersionHistoryLimit *int `json:"versionHistoryLimit,omitempty"`
+	// When true, enforces that the ChecksumSHA256 of the archive always matches the value stored in this field
+	// and in any destination storage config.
+	Immutable *bool `json:"immutable,omitempty"`
 }
 
 // DepotStatus defines the observed state of Depot.
@@ -277,6 +280,9 @@ type ProviderConfig struct {
 	StorageConfig *StorageConfig `json:"storageConfig,omitempty"`
 	// The version history limit for the provider.
 	VersionHistoryLimit *int `json:"versionHistoryLimit,omitempty"`
+	// When true, enforces that the ChecksumSHA256 of the archive always matches the value stored in this field
+	// and in any destination storage config.
+	Immutable *bool `json:"immutable,omitempty"`
 	// A comma-separated list of version constraints such as
 	// '1.2.1' or '>= 1.0.0, < 2.0.0' or '~> 1.0.0'. This field is only
 	// respected by the Depot controller.
