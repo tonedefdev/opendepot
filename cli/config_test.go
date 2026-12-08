@@ -326,15 +326,13 @@ func TestLoadConfigHookBlocks(t *testing.T) {
 		block string
 		want  string
 	}{
-		"copilot":          {block: hclBlock(`hook "copilot"`, `assembly = ".opendepot/assembly.json"`)},
-		"antigravity":      {block: hclBlock(`hook "antigravity"`, `assembly = ".opendepot/assembly.json"`)},
-		"missing assembly": {block: hclBlock(`hook "copilot"`), want: `assembly`},
-		"scope":            {block: hclBlock(`hook "copilot"`, `assembly = ".opendepot/assembly.json"`, `scope = "project"`), want: `Unsupported argument`},
-		"agents-md":        {block: hclBlock(`hook "agents-md"`, `assembly = ".opendepot/assembly.json"`), want: `agents-md has no hook`},
-		"unknown harness":  {block: hclBlock(`hook "gemini"`, `assembly = ".opendepot/assembly.json"`), want: `unknown hook harness "gemini"`},
-		"absolute path":    {block: hclBlock(`hook "copilot"`, `assembly = "/tmp/assembly.json"`), want: `must be a relative path inside the project`},
-		"escaping path":    {block: hclBlock(`hook "copilot"`, `assembly = "../assembly.json"`), want: `must be a relative path inside the project`},
-		"duplicate label":  {block: hclBlock(`hook "copilot"`, `assembly = ".opendepot/assembly.json"`) + "\n" + hclBlock(`hook "copilot"`, `assembly = ".opendepot/other.json"`), want: `duplicate hook "copilot"`},
+		"copilot":         {block: hclBlock(`hook "copilot"`)},
+		"antigravity":     {block: hclBlock(`hook "antigravity"`)},
+		"assembly attr":   {block: hclBlock(`hook "copilot"`, `assembly = "opendepot.hcl"`), want: `Unsupported argument`},
+		"scope":           {block: hclBlock(`hook "copilot"`, `scope = "project"`), want: `Unsupported argument`},
+		"agents-md":       {block: hclBlock(`hook "agents-md"`), want: `agents-md has no hook`},
+		"unknown harness": {block: hclBlock(`hook "gemini"`), want: `unknown hook harness "gemini"`},
+		"duplicate label": {block: hclBlock(`hook "copilot"`) + "\n" + hclBlock(`hook "copilot"`), want: `duplicate hook "copilot"`},
 	}
 
 	for name, tc := range tests {
@@ -360,24 +358,63 @@ func TestLoadConfigHookBlocks(t *testing.T) {
 	}
 }
 
-func TestLoadConfigHookRejectsSymlinkedAssembly(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, "real"), 0o755); err != nil {
-		t.Fatal(err)
+func TestLoadConfigAgentWorkflowBlocks(t *testing.T) {
+	const prefix = "opendepot {\n  registry = \"registry.example.com\"\n  targets = [\"copilot\"]\n}\n\n"
+	workflow := hclBlock(`agent "planner"`,
+		`source = "registry.example.com/acme/planner"`,
+		`version = "1.0.0"`,
+		`scope = "project"`,
+		`entry = true`,
+		`uses = ["notes"]`,
+		`delegates "worker" {`+"\n    mode = \"subagent\"\n    context = \"outputs\"\n    outputs = [\"summary\"]\n  }",
+		`retry "worker" {`+"\n    max_iterations = 2\n    until = \"tests pass\"\n  }",
+		`calls "tool" {`+"\n    tools = [\"search\"]\n  }",
+	) + "\n" + hclBlock(`agent "worker"`,
+		`source = "registry.example.com/acme/worker"`,
+		`version = "1.0.0"`,
+		`scope = "project"`,
+	) + "\n" + hclBlock(`agent_skill "notes"`,
+		`source = "registry.example.com/acme/notes"`,
+		`version = "1.0.0"`,
+		`scope = "project"`,
+	) + "\n" + hclBlock(`mcp_server "acme/tool"`,
+		`id = "tool"`,
+		`version = "1.0.0"`,
+		`scope = "project"`,
+		`destinations = ["copilot"]`,
+	)
+
+	cases := map[string]struct {
+		body string
+		want string
+	}{
+		"inline workflow":         {body: prefix + workflow + "\n"},
+		"mcp id is optional":      {body: prefix + hclBlock(`mcp_server "acme/tool"`, `version = "1.0.0"`, `scope = "project"`, `destinations = ["copilot"]`) + "\n"},
+		"mcp id invalid":          {body: prefix + hclBlock(`mcp_server "acme/tool"`, `id = "Bad_ID"`, `version = "1.0.0"`, `scope = "project"`, `destinations = ["copilot"]`) + "\n", want: `id "Bad_ID" must match`},
+		"agent unknown attribute": {body: prefix + hclBlock(`agent "planner"`, `source = "registry.example.com/acme/planner"`, `version = "1.0.0"`, `scope = "project"`, `label = "Planner"`) + "\n", want: `Unsupported argument`},
+		"retry missing until":     {body: prefix + hclBlock(`agent "planner"`, `source = "registry.example.com/acme/planner"`, `version = "1.0.0"`, `scope = "project"`, `retry "worker" {`+"\n    max_iterations = 2\n  }") + "\n", want: `Missing required argument`},
 	}
 
-	if err := os.Symlink(filepath.Join(dir, "real"), filepath.Join(dir, "linked")); err != nil {
-		t.Skipf("symlinks unsupported: %v", err)
-	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), configFileName)
+			if err := os.WriteFile(path, []byte(tc.body), 0o644); err != nil {
+				t.Fatal(err)
+			}
 
-	path := filepath.Join(dir, configFileName)
-	body := hclBlock(`hook "copilot"`, `assembly = "linked/assembly.json"`) + "\n"
-	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
-		t.Fatal(err)
-	}
+			_, err := loadConfig(path)
+			if tc.want == "" {
+				if err != nil {
+					t.Fatalf("loadConfig: %v", err)
+				}
 
-	if _, err := loadConfig(path); err == nil || !strings.Contains(err.Error(), "symlink") {
-		t.Fatalf("loadConfig error = %v, want a symlink refusal", err)
+				return
+			}
+
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("loadConfig error = %v, want %q", err, tc.want)
+			}
+		})
 	}
 }
 

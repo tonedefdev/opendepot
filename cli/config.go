@@ -18,6 +18,7 @@ const configFileName = "opendepot.hcl"
 
 var (
 	fingerprintPattern = regexp.MustCompile(`^[0-9A-F]{40}$`)
+	nodeIDPattern      = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
 	validTargets       = map[string]bool{targetCopilot: true, targetClaude: true, targetCodex: true, targetGrok: true, targetAntigravity: true, targetAgentsMD: true}
 )
 
@@ -54,7 +55,7 @@ func (k entryKind) singular() string {
 type configFile struct {
 	Opendepot  *opendepotBlock `hcl:"opendepot,block"`
 	Skills     []entryBlock    `hcl:"agent_skill,block"`
-	Agents     []entryBlock    `hcl:"agent,block"`
+	Agents     []agentBlock    `hcl:"agent,block"`
 	MCPServers []mcpBlock      `hcl:"mcp_server,block"`
 	Hooks      []hookBlock     `hcl:"hook,block"`
 }
@@ -73,19 +74,58 @@ type entryBlock struct {
 	Path       *string `hcl:"path,optional"`
 }
 
+// agentBlock is an opendepot.hcl agent block. It installs like an entryBlock and also carries the agent's inline
+// workflow: the entry flag, the skills it uses, and the delegates, retry, and calls links it declares.
+type agentBlock struct {
+	Name       string           `hcl:"name,label"`
+	Source     string           `hcl:"source"`
+	Version    string           `hcl:"version"`
+	Scope      string           `hcl:"scope,optional"`
+	SigningKey *string          `hcl:"signing_key,optional"`
+	Path       *string          `hcl:"path,optional"`
+	Entry      bool             `hcl:"entry,optional"`
+	Uses       []string         `hcl:"uses,optional"`
+	Delegates  []delegatesBlock `hcl:"delegates,block"`
+	Retry      []retryBlock     `hcl:"retry,block"`
+	Calls      []callsBlock     `hcl:"calls,block"`
+}
+
+// delegatesBlock is a delegates link inside an agent block. Its label is the target agent.
+type delegatesBlock struct {
+	Name    string   `hcl:"name,label"`
+	Mode    string   `hcl:"mode"`
+	Context string   `hcl:"context"`
+	Outputs []string `hcl:"outputs,optional"`
+	Group   string   `hcl:"group,optional"`
+}
+
+// retryBlock is a retry link inside an agent block. Its label is the target agent.
+type retryBlock struct {
+	Name          string `hcl:"name,label"`
+	MaxIterations int    `hcl:"max_iterations"`
+	Until         string `hcl:"until"`
+}
+
+// callsBlock is a calls link inside an agent block. Its label is the target mcp_server node ID.
+type callsBlock struct {
+	Name  string   `hcl:"name,label"`
+	Tools []string `hcl:"tools,optional"`
+}
+
 // mcpBlock is an opendepot.hcl mcp_server block. Its label is namespace/name, and the registry host comes from the
-// project.
+// project. The optional id is the node ID that the workflow's calls links name, and it defaults to the name.
 type mcpBlock struct {
 	Name         string   `hcl:"name,label"`
+	ID           *string  `hcl:"id,optional"`
 	Version      string   `hcl:"version"`
 	Scope        string   `hcl:"scope,optional"`
 	Destinations []string `hcl:"destinations"`
 }
 
-// hookBlock is an opendepot.hcl hook block. Its label is the harness that reads the hook, and it takes no scope.
+// hookBlock is an opendepot.hcl hook block. Its label is the harness that reads the hook. The hook reads the
+// workflow from opendepot.hcl itself, so the block takes no attributes.
 type hookBlock struct {
-	Harness  string `hcl:"harness,label"`
-	Assembly string `hcl:"assembly"`
+	Harness string `hcl:"harness,label"`
 }
 
 // entry is a validated opendepot.hcl agent_skill, agent, or mcp_server block.
@@ -110,16 +150,20 @@ type project struct {
 	hooks      []hookEntry
 }
 
-// hookEntry is a validated opendepot.hcl hook block. The assembly is a project-relative path to the assembly.json
-// that the harness hook reads.
+// hookEntry is a validated opendepot.hcl hook block. The harness is the one whose hook reads the workflow from
+// opendepot.hcl.
 type hookEntry struct {
-	harness  string
-	assembly string
+	harness string
 }
 
 func loadConfig(path string) (*project, error) {
+	raw, err := readBoundedAssemblyFile(path)
+	if err != nil {
+		return nil, err
+	}
+
 	parser := hclparse.NewParser()
-	file, diags := parser.ParseHCLFile(path)
+	file, diags := parser.ParseHCL(raw, path)
 	if diags.HasErrors() {
 		return nil, fmt.Errorf("parse %s: %s", path, diags.Error())
 	}
@@ -179,7 +223,12 @@ func loadConfig(path string) (*project, error) {
 		return nil, err
 	}
 
-	if err := add(kindAgent, cfg.Agents); err != nil {
+	agents := make([]entryBlock, 0, len(cfg.Agents))
+	for _, a := range cfg.Agents {
+		agents = append(agents, a.entryBlock())
+	}
+
+	if err := add(kindAgent, agents); err != nil {
 		return nil, err
 	}
 
@@ -222,7 +271,7 @@ func loadConfig(path string) (*project, error) {
 
 	seenHooks := map[string]bool{}
 	for _, b := range cfg.Hooks {
-		h, err := newHookEntry(filepath.Dir(path), b)
+		h, err := newHookEntry(b)
 		if err != nil {
 			return nil, fmt.Errorf("%s hook %q: %w", path, b.Harness, err)
 		}
@@ -238,9 +287,8 @@ func loadConfig(path string) (*project, error) {
 	return proj, nil
 }
 
-// newHookEntry validates a hook block. The label must name a harness with a hook, and the assembly must be a
-// relative path inside the project whose components are not symlinks.
-func newHookEntry(dir string, b hookBlock) (hookEntry, error) {
+// newHookEntry validates a hook block. The label must name a harness with a hook.
+func newHookEntry(b hookBlock) (hookEntry, error) {
 	if b.Harness == targetAgentsMD {
 		return hookEntry{}, fmt.Errorf("agents-md has no hook")
 	}
@@ -249,16 +297,12 @@ func newHookEntry(dir string, b hookBlock) (hookEntry, error) {
 		return hookEntry{}, fmt.Errorf("unknown hook harness %q; must be copilot, claude, codex, grok, or antigravity", b.Harness)
 	}
 
-	clean := filepath.Clean(b.Assembly)
-	if filepath.IsAbs(b.Assembly) || clean == "." || !filepath.IsLocal(clean) {
-		return hookEntry{}, fmt.Errorf("assembly %q must be a relative path inside the project", b.Assembly)
-	}
+	return hookEntry{harness: b.Harness}, nil
+}
 
-	if err := (&app{dir: dir}).ensureNoSymlinks(clean); err != nil {
-		return hookEntry{}, fmt.Errorf("assembly %q: %w", b.Assembly, err)
-	}
-
-	return hookEntry{harness: b.Harness, assembly: clean}, nil
+// entryBlock returns the install fields of an agent block. The workflow fields do not install anything.
+func (b agentBlock) entryBlock() entryBlock {
+	return entryBlock{Name: b.Name, Source: b.Source, Version: b.Version, Scope: b.Scope, SigningKey: b.SigningKey, Path: b.Path}
 }
 
 // loadOptionalProject returns the project at path, or nil when no opendepot.hcl exists.
@@ -409,6 +453,10 @@ func newEntry(kind entryKind, b entryBlock) (entry, error) {
 func newMCPEntry(b mcpBlock, host string) (entry, error) {
 	if strings.Count(b.Name, "/") != 1 {
 		return entry{}, fmt.Errorf("block label must be namespace/name")
+	}
+
+	if b.ID != nil && !nodeIDPattern.MatchString(*b.ID) {
+		return entry{}, fmt.Errorf("id %q must match %s", *b.ID, nodeIDPattern.String())
 	}
 
 	src, err := parseSource(host + "/" + b.Name)

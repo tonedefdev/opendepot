@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -44,29 +43,39 @@ var hookWriters = map[string]hookWriter{
 
 // routeCommand returns the assembly route handler command that every gated tool shares. The command names no caller
 // and no target. The route reads both from the harness payload on stdin, and it falls back to the root when the
-// payload has no agent identity. The digest is recorded in the command, so a changed assembly.json denies with
-// digest_mismatch until apply runs again. The assembly is read from the project root, and the command names it as the
-// hook sees it from runDir.
+// payload has no agent identity. The workflow is parsed from opendepot.hcl in memory, and the digest of that workflow
+// is recorded in the command, so an edited opendepot.hcl denies with digest_mismatch until apply runs again. The
+// assembly is read from the project root, and the command names it as the hook sees it from runDir.
 func (a *app) routeCommand(assembly, format, runDir string) (string, error) {
 	if err := a.ensureNoSymlinks(assembly); err != nil {
 		return "", err
 	}
 
-	raw, err := os.ReadFile(a.path(assembly))
+	raw, err := readBoundedAssemblyFile(a.path(assembly))
 	if err != nil {
 		return "", fmt.Errorf("read assembly %s: %w", assembly, err)
 	}
 
-	var m agentassembly.AssemblyManifest
-	if err := json.Unmarshal(raw, &m); err != nil {
+	doc, err := agentassembly.ParseHCL(raw)
+	if err != nil {
 		return "", fmt.Errorf("parse assembly %s: %w", assembly, err)
 	}
 
-	if m.Digest == "" {
-		return "", fmt.Errorf("assembly %s has no digest; re-export it", assembly)
+	diags, err := agentassembly.ValidateExport(doc, agentassembly.Options{})
+	if err != nil {
+		return "", fmt.Errorf("assembly %s: %w", assembly, err)
 	}
 
-	root, err := hookRoot(m.Graph)
+	if agentassembly.HasErrors(diags) {
+		return "", fmt.Errorf("assembly %s: workflow has validation errors", assembly)
+	}
+
+	digest, err := agentassembly.Digest(doc)
+	if err != nil {
+		return "", fmt.Errorf("assembly %s: %w", assembly, err)
+	}
+
+	root, err := hookRoot(doc)
 	if err != nil {
 		return "", fmt.Errorf("assembly %s: %w", assembly, err)
 	}
@@ -76,14 +85,14 @@ func (a *app) routeCommand(assembly, format, runDir string) (string, error) {
 		return "", fmt.Errorf("assembly %s: %w", assembly, err)
 	}
 
-	for _, v := range []string{hookAssembly, m.Digest, root} {
+	for _, v := range []string{hookAssembly, digest, root} {
 		if !hookArgPattern.MatchString(v) {
 			return "", fmt.Errorf("assembly %s: value %q cannot be used in a hook command", assembly, v)
 		}
 	}
 
 	return fmt.Sprintf("%s --assembly %s --digest %s --root %s --format %s",
-		hookOwnedPrefix, hookAssembly, m.Digest, root, format), nil
+		hookOwnedPrefix, hookAssembly, digest, root, format), nil
 }
 
 // hookAssemblyPath returns the project-relative assembly path as seen from runDir, the directory the harness runs the

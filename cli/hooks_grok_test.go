@@ -14,8 +14,8 @@ func TestApplyWritesGrokHookAtProjectPath(t *testing.T) {
 	reg := newFakeRegistry(t)
 	publishStandard(t, reg)
 	dir := t.TempDir()
-	writeHookProject(t, dir, reg.host, `"grok"`, "\nhook \"grok\" {\n  assembly = \"assembly.json\"\n}\n")
-	writeHookAssembly(t, dir)
+	writeHookProject(t, dir, reg.host, `"grok"`, "\nhook \"grok\" {}\n")
+	digest := writeHookAssembly(t, dir, hookReviewerWorkflow(reg.host, "  uses    = [\"lint\"]\n"))
 
 	var out bytes.Buffer
 	a := testApp(reg, dir)
@@ -25,7 +25,7 @@ func TestApplyWritesGrokHookAtProjectPath(t *testing.T) {
 	}
 
 	hook := readFile(t, filepath.Join(dir, grokHookPath))
-	for _, want := range []string{`"PreToolUse"`, `"matcher": "spawn_subagent|read_file"`, "--format grok-hook", "--digest " + testHookDigest} {
+	for _, want := range []string{`"PreToolUse"`, `"matcher": "spawn_subagent|read_file"`, "--format grok-hook", "--assembly opendepot.hcl", "--digest " + digest} {
 		if !strings.Contains(hook, want) {
 			t.Fatalf("grok hook is missing %q:\n%s", want, hook)
 		}
@@ -38,7 +38,7 @@ func TestApplyWritesGrokHookAtProjectPath(t *testing.T) {
 
 func TestGrokHookMergeIsIdempotentAndKeepsForeignEntries(t *testing.T) {
 	existing := `{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"lint.sh"}]}]}}`
-	commands := []string{"opendepot assembly route --assembly assembly.json --digest " + testHookDigest + " --root a --format grok-hook"}
+	commands := []string{"opendepot assembly route --assembly opendepot.hcl --digest " + testHookDigest + " --root a --format grok-hook"}
 
 	first, err := grokHookWriter.merge([]byte(existing), commands)
 	if err != nil {
@@ -64,8 +64,8 @@ func TestApplyKeepsUnparseableGrokHookFile(t *testing.T) {
 	reg := newFakeRegistry(t)
 	publishStandard(t, reg)
 	dir := t.TempDir()
-	writeHookProject(t, dir, reg.host, `"grok"`, "\nhook \"grok\" {\n  assembly = \"assembly.json\"\n}\n")
-	writeHookAssembly(t, dir)
+	writeHookProject(t, dir, reg.host, `"grok"`, "\nhook \"grok\" {}\n")
+	writeHookAssembly(t, dir, hookReviewerWorkflow(reg.host, ""))
 
 	hookPath := filepath.Join(dir, grokHookPath)
 	if err := os.MkdirAll(filepath.Dir(hookPath), 0o755); err != nil {

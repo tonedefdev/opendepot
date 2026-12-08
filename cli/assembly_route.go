@@ -32,6 +32,7 @@ const (
 	maxRouteStateBytes     = 1 << 20
 	maxRouteHandoffBody    = 1 << 20
 	maxRoutePayloadBytes   = 1 << 20
+	maxAssemblyBytes       = 1 << 20
 	routeFormatText        = "text"
 	routeFormatCopilot     = "copilot-hook"
 	routeFormatClaude      = "claude-hook"
@@ -186,7 +187,7 @@ func assemblyRouteCommand(a *app) *cobra.Command {
 		},
 	}
 
-	cmd.Flags().StringVar(&opts.assembly, "assembly", "", "path to the assembly.json file (required)")
+	cmd.Flags().StringVar(&opts.assembly, "assembly", configFileName, "path to the opendepot.hcl file that holds the workflow; parsed in memory, no cache is written")
 	cmd.Flags().StringVar(&opts.from, "from", "", "id of the node handing off work (text format only; hook formats ignore it)")
 	cmd.Flags().StringVar(&opts.to, "to", "", "id of the node receiving work (text format only; hook formats ignore it)")
 	cmd.Flags().StringVar(&opts.link, "link", "", "id of the link to route through (text format only; hook formats ignore it); defaults to any link from --from to --to")
@@ -197,8 +198,6 @@ func assemblyRouteCommand(a *app) *cobra.Command {
 	cmd.Flags().StringVar(&opts.summaryFile, "summary-file", "", "file with a hand-off summary sent with --jev (first 4 KiB only)")
 	cmd.Flags().StringVar(&opts.format, "format", routeFormatText, "deny output: text (stderr, exit 2), or copilot-hook, claude-hook, grok-hook, antigravity-hook (JSON on stdout, exit 0); hook formats read the tool payload from stdin")
 	cmd.Flags().StringVar(&opts.digest, "digest", "", "assembly digest recorded at apply; a different digest denies with reason digest_mismatch; empty skips the check for text and denies for hook formats")
-
-	_ = cmd.MarkFlagRequired("assembly")
 
 	return cmd
 }
@@ -218,22 +217,29 @@ func (a *app) runAssemblyRoute(ctx context.Context, opts routeOptions) (int, err
 		return routeExitError, fmt.Errorf("assembly route: unknown --format %q", opts.format)
 	}
 
-	raw, err := os.ReadFile(opts.assembly)
+	raw, err := readBoundedAssemblyFile(opts.assembly)
 	if err != nil {
 		return routeExitError, fmt.Errorf("assembly route: read assembly: %w", err)
 	}
 
-	var m agentassembly.AssemblyManifest
-	if err := json.Unmarshal(raw, &m); err != nil {
+	doc, err := agentassembly.ParseHCL(raw)
+	if err != nil {
 		return routeExitError, fmt.Errorf("assembly route: parse assembly: %w", err)
 	}
+
+	digest, err := agentassembly.Digest(doc)
+	if err != nil {
+		return routeExitError, fmt.Errorf("assembly route: digest assembly: %w", err)
+	}
+
+	m := agentassembly.AssemblyManifest{Digest: digest, Graph: doc}
 
 	if opts.format != routeFormatText && opts.digest == "" {
 		return a.routeDeny(opts.format, "the digest is missing; pass --digest from apply", agentassembly.RouteCodeDigestMismatch)
 	}
 
 	if opts.digest != "" && opts.digest != m.Digest {
-		return a.routeDeny(opts.format, "assembly.json changed after apply; re-apply to refresh the hook", agentassembly.RouteCodeDigestMismatch)
+		return a.routeDeny(opts.format, "opendepot.hcl changed after apply; re-apply to refresh the hook", agentassembly.RouteCodeDigestMismatch)
 	}
 
 	if routeIsHook(opts.format) {
@@ -865,6 +871,31 @@ func loadRouteState(path string) (agentassembly.RouteState, error) {
 	}
 
 	return state, nil
+}
+
+// readBoundedAssemblyFile reads an opendepot.hcl file. The path must not be a symlink, and the read stops one byte past
+// the limit so an oversized file is refused without being read whole.
+func readBoundedAssemblyFile(path string) ([]byte, error) {
+	if err := refuseSymlinkedPath(path); err != nil {
+		return nil, err
+	}
+
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, maxAssemblyBytes+1))
+	if err != nil {
+		return nil, err
+	}
+
+	if len(raw) > maxAssemblyBytes {
+		return nil, fmt.Errorf("assembly %s is too large; the limit is %d bytes", path, maxAssemblyBytes)
+	}
+
+	return raw, nil
 }
 
 // refuseSymlinkedPath refuses path when an existing component of it, or of its parent, is a symlink.

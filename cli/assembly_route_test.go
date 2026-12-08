@@ -22,8 +22,8 @@ const (
 	routePlanner  = "planner"
 	routeWorker   = "worker"
 	routeNotes    = "notes"
-	routeDelegate = "delegate-worker"
-	routeRetry    = "retry-planner"
+	routeDelegate = "delegates:planner:worker"
+	routeRetry    = "retry:worker:planner"
 )
 
 func routeDoc() agentassembly.Document {
@@ -48,20 +48,16 @@ func routeDoc() agentassembly.Document {
 	}
 }
 
-// writeAssembly writes a valid assembly.json for doc and returns its path.
+// writeAssembly writes the opendepot.hcl that renders doc and returns its path. The route reads the workflow from that
+// file and derives the digest from it, so the file is the only assembly the test needs.
 func writeAssembly(t *testing.T, doc agentassembly.Document) string {
 	t.Helper()
-	digest, err := agentassembly.Digest(doc)
+	raw, err := agentassembly.RenderHCL(doc, "", "registry.example.com")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	raw, err := json.Marshal(agentassembly.AssemblyManifest{Digest: digest, Graph: doc})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	path := filepath.Join(t.TempDir(), "assembly.json")
+	path := filepath.Join(t.TempDir(), configFileName)
 	if err := os.WriteFile(path, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +319,7 @@ func TestRouteRetryCountersPersistAcrossCalls(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if !strings.Contains(string(raw), `/retry-planner": 2`) {
+	if !strings.Contains(string(raw), "/"+routeRetry+`": 2`) {
 		t.Fatalf("state should record two iterations, got %s", raw)
 	}
 
@@ -348,20 +344,51 @@ func TestRouteDelegationDoesNotWriteState(t *testing.T) {
 func TestRouteDigestMismatchDenies(t *testing.T) {
 	doc := routeDoc()
 	path := writeAssembly(t, doc)
+	digest, err := agentassembly.Digest(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	tampered := strings.Replace(string(raw), `"Notes"`, `"Tampered"`, 1)
+	tampered := strings.Replace(string(raw), `"tests pass"`, `"tests fail"`, 1)
 	if err := os.WriteFile(path, []byte(tampered), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
 	a := routeApp(t)
-	code, err := a.runAssemblyRoute(context.Background(), routeOpts(t, path, routePlanner, routeWorker))
+	opts := routeOpts(t, path, routePlanner, routeWorker)
+	opts.digest = digest
+	code, err := a.runAssemblyRoute(context.Background(), opts)
 	if err != nil || code != routeExitDeny {
 		t.Fatalf("code = %d, err = %v", code, err)
+	}
+
+	if stderr := a.errOut.(*bytes.Buffer).String(); !strings.Contains(stderr, agentassembly.RouteCodeDigestMismatch) || !strings.Contains(stderr, "opendepot.hcl changed after apply") {
+		t.Fatalf("deny output = %q, want a digest_mismatch naming opendepot.hcl", stderr)
+	}
+}
+
+func TestRouteDefaultsAssemblyToOpendepotHCL(t *testing.T) {
+	a := routeApp(t)
+	cmd := assemblyRouteCommand(a)
+	flag := cmd.Flags().Lookup("assembly")
+	if flag == nil || flag.DefValue != configFileName {
+		t.Fatalf("--assembly default = %v, want %q", flag, configFileName)
+	}
+}
+
+func TestRouteWritesNoCompiledCache(t *testing.T) {
+	a := routeApp(t)
+	if _, err := a.runAssemblyRoute(context.Background(), routeOpts(t, writeAssembly(t, routeDoc()), routePlanner, routeWorker)); err != nil {
+		t.Fatalf("route: %v", err)
+	}
+
+	if _, err := os.Stat(filepath.Join(a.dir, ".opendepot")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf(".opendepot cache stat = %v, want no cache directory", err)
 	}
 }
 
@@ -393,8 +420,8 @@ func TestRouteDigestFlagDeniesMismatch(t *testing.T) {
 
 func TestRouteOperationalErrors(t *testing.T) {
 	dir := t.TempDir()
-	badJSON := filepath.Join(dir, "bad.json")
-	if err := os.WriteFile(badJSON, []byte("{"), 0o600); err != nil {
+	badHCL := filepath.Join(dir, "bad.hcl")
+	if err := os.WriteFile(badHCL, []byte("opendepot {"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -410,8 +437,8 @@ func TestRouteOperationalErrors(t *testing.T) {
 		{"missing assembly", func(t *testing.T) routeOptions {
 			return routeOpts(t, filepath.Join(dir, "missing.json"), routePlanner, routeWorker)
 		}},
-		{"invalid assembly json", func(t *testing.T) routeOptions {
-			return routeOpts(t, badJSON, routePlanner, routeWorker)
+		{"invalid opendepot.hcl", func(t *testing.T) routeOptions {
+			return routeOpts(t, badHCL, routePlanner, routeWorker)
 		}},
 		{"invalid state json", func(t *testing.T) routeOptions {
 			opts := routeOpts(t, writeAssembly(t, routeDoc()), routeWorker, routePlanner)
@@ -425,7 +452,7 @@ func TestRouteOperationalErrors(t *testing.T) {
 		}},
 		{"state path under a file", func(t *testing.T) routeOptions {
 			opts := routeOpts(t, writeAssembly(t, routeDoc()), routeWorker, routePlanner)
-			opts.state = filepath.Join(badJSON, "state.json")
+			opts.state = filepath.Join(badHCL, "state.json")
 			return opts
 		}},
 		{"missing summary file", func(t *testing.T) routeOptions {
@@ -1700,6 +1727,71 @@ func TestLoadRouteStateRefusesSymlinkedFile(t *testing.T) {
 
 	if _, err := loadRouteState(link); err == nil {
 		t.Fatal("expected a symlinked state file to be refused")
+	}
+}
+
+func TestRouteRefusesSymlinkedAssembly(t *testing.T) {
+	link := filepath.Join(t.TempDir(), configFileName)
+	if err := os.Symlink(writeAssembly(t, routeDoc()), link); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+
+	code, err := routeApp(t).runAssemblyRoute(context.Background(), routeOpts(t, link, routePlanner, routeWorker))
+	if code != routeExitError || err == nil {
+		t.Fatalf("code = %d, err = %v; want routeExitError for a symlinked assembly", code, err)
+	}
+}
+
+func TestRouteRefusesOversizedAssembly(t *testing.T) {
+	path := writeAssembly(t, routeDoc())
+	if err := os.WriteFile(path, bytes.Repeat([]byte("#"), maxAssemblyBytes+1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	code, err := routeApp(t).runAssemblyRoute(context.Background(), routeOpts(t, path, routePlanner, routeWorker))
+	if code != routeExitError || err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Fatalf("code = %d, err = %v; want routeExitError with a size refusal", code, err)
+	}
+}
+
+func TestRouteJevRefusesUnsafeProjectBeforeNetwork(t *testing.T) {
+	const validProject = "opendepot {\n  registry = \"registry.example.com\"\n}\n"
+	cases := map[string]func(t *testing.T, path string){
+		"symlinked": func(t *testing.T, path string) {
+			target := filepath.Join(t.TempDir(), configFileName)
+			if err := os.WriteFile(target, []byte(validProject), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := os.Symlink(target, path); err != nil {
+				t.Skipf("symlinks unsupported: %v", err)
+			}
+		},
+		"oversized": func(t *testing.T, path string) {
+			if err := os.WriteFile(path, bytes.Repeat([]byte("#"), maxAssemblyBytes+1), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+
+	for name, setup := range cases {
+		t.Run(name, func(t *testing.T) {
+			var calls atomic.Int32
+			a, host := jevServer(t, http.StatusOK, `{"proceed":false,"reason":"stop"}`, &calls, nil)
+			setup(t, a.path(configFileName))
+
+			opts := routeOpts(t, writeAssembly(t, routeDoc()), routeWorker, routePlanner)
+			opts.jev = true
+			opts.registry = host
+			code, err := a.runAssemblyRoute(context.Background(), opts)
+			if code != routeExitError || err == nil {
+				t.Fatalf("code = %d, err = %v; want routeExitError for an unsafe project", code, err)
+			}
+
+			if calls.Load() != 0 {
+				t.Fatalf("registry was contacted %d times; want 0", calls.Load())
+			}
+		})
 	}
 }
 
