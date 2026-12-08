@@ -70,6 +70,7 @@ spec:
     mirror:
       registry: registry.example.com
       repository: team/tool
+  versions: []
 `
 		_, err := mcpE2EApply(manifest)
 		Expect(err).To(HaveOccurred(), "an OCIArtifact with an unknown artifactType must be rejected")
@@ -89,6 +90,7 @@ spec:
       repository: team/mcp-tool
     platforms:
       - linux/amd64
+  versions: []
 ---
 apiVersion: opendepot.defdev.io/v1alpha1
 kind: MCPServer
@@ -97,17 +99,20 @@ metadata:
   namespace: ` + mcpE2ENamespace + `
 spec:
   mcpServerSourceConfig:
-    type: Image
-    image:
-      ociArtifactRef:
-        name: mcp-image-artifact
+    source:
+      type: Image
+      image:
+        ociArtifactRef:
+          name: mcp-image-artifact
     transport: stdio
-    entrypoint: /usr/local/bin/mcp
+    entrypoint:
+      command: /usr/local/bin/mcp
+  versions: []
 `
 		output, err := mcpE2EApply(manifest)
 		Expect(err).NotTo(HaveOccurred(), "Image MCPServer apply failed: %s", output)
 
-		sourceType, err := mcpE2EJSONPath("mcpserver", "mcp-image-server", "{.spec.mcpServerSourceConfig.type}")
+		sourceType, err := mcpE2EJSONPath("mcpserver", "mcp-image-server", "{.spec.mcpServerSourceConfig.source.type}")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(sourceType).To(Equal("Image"))
 	})
@@ -120,11 +125,13 @@ metadata:
   namespace: ` + mcpE2ENamespace + `
 spec:
   mcpServerSourceConfig:
-    type: Source
     source:
-      repoOwner: tonedefdev
-      repoUrl: https://github.com/tonedefdev/opendepot
-      path: examples/mcp
+      type: Source
+      source:
+        repoOwner: tonedefdev
+        repoUrl: https://github.com/tonedefdev/opendepot
+        path: examples/mcp
+  versions: []
 `
 		output, err := mcpE2EApply(manifest)
 		Expect(err).NotTo(HaveOccurred(), "Source MCPServer apply failed: %s", output)
