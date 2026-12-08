@@ -16,6 +16,7 @@ const (
 	targetCopilot  = "copilot"
 	targetClaude   = "claude"
 	targetCodex    = "codex"
+	targetGrok     = "grok"
 	targetAgentsMD = "agents-md"
 	targetCustom   = "path"
 	agentsMDFile   = "AGENTS.md"
@@ -26,6 +27,10 @@ const (
 	claudeHomeDir  = ".claude"
 	codexHomeDir   = ".codex"
 	agentsHomeDir  = ".agents"
+
+	// grokProjectDir is the Grok Build folder that holds agents, skills, and MCP config at the project root and, for
+	// scope = "user", under the home directory.
+	grokProjectDir = ".grok"
 
 	maxArchiveBytes  = 256 << 20
 	maxMetadataBytes = 16 << 20

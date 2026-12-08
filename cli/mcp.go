@@ -27,12 +27,14 @@ var mcpNamedPaths = map[string]string{
 	targetCopilot: mcp.CopilotConfigPath,
 	targetClaude:  mcp.ClaudeConfigPath,
 	targetCodex:   mcp.CodexConfigPath,
+	targetGrok:    grokProjectDir + "/config.toml",
 }
 
 // mcpUserPaths maps the mcp_server targets that support scope = "user" to config files relative to the home directory.
 var mcpUserPaths = map[string]string{
 	targetCopilot: mcp.CopilotUserConfigPath,
 	targetClaude:  mcp.ClaudeUserConfigPath,
+	targetGrok:    grokProjectDir + "/config.toml",
 }
 
 // managedNamePattern matches a client key that pkg/mcp treats as managed.

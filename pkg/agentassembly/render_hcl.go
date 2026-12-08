@@ -22,8 +22,9 @@ var hclBlockTypes = map[string]string{
 // registryHost/namespace/name. Each mcp_server block is labeled namespace/name, with destinations set to the target. Two mcp_server nodes with the same
 // namespace/name are an error, because the label must be unique.
 // Every block has scope = "project". Each version must be an exact version. RenderHCL does not resolve constraints, so
-// the export step must pin them first. For agents-md, mcp_server nodes are not exported, and a comment says so. It
-// refuses a document with validation errors, and a document with any placeholder node.
+// the export step must pin them first. For agents-md, mcp_server nodes are not exported, and a comment says so. For
+// every other target, the last block is one hook block that names assembly.json. It refuses a document with validation
+// errors, and a document with any placeholder node.
 func RenderHCL(doc Document, target, registryHost string) ([]byte, error) {
 	if target == "" {
 		target = doc.Target
@@ -75,6 +76,10 @@ func RenderHCL(doc Document, target, registryHost string) ([]byte, error) {
 		source := registryHost + "/" + n.Ref.Namespace + "/" + n.Ref.Name
 		fmt.Fprintf(&b, "\n%s %s {\n  source  = %s\n  version = %s\n  scope   = \"project\"\n}\n",
 			hclBlockTypes[n.Kind], hclQuote(id), hclQuote(source), hclQuote(n.Ref.Version))
+	}
+
+	if target != TargetAgentsMD {
+		fmt.Fprintf(&b, "\nhook %s {\n  assembly = \"assembly.json\"\n}\n", hclQuote(target))
 	}
 
 	return []byte(b.String()), nil

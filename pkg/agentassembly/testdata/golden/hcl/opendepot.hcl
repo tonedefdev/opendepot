@@ -50,3 +50,7 @@ agent "writer" {
   version = "1.0.0"
   scope   = "project"
 }
+
+hook "copilot" {
+  assembly = "assembly.json"
+}
