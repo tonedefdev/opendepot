@@ -13,8 +13,8 @@ const (
 	RouteCodeRetryExhausted = "retry_exhausted"
 )
 
-// AssemblyManifest is the assembly.json model. Decisions are stored on the links of Graph, and Digest is the
-// canonical digest of Graph.
+// AssemblyManifest is the in-memory envelope of an assembly. Graph is the document that ParseHCL reads from
+// opendepot.hcl, and Digest is the canonical digest of Graph. Nothing is written to disk.
 type AssemblyManifest struct {
 	Digest string   `json:"digest"`
 	Graph  Document `json:"graph"`

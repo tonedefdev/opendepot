@@ -41,12 +41,14 @@ func checkStructure(doc Document) error {
 	}
 
 	links := make(map[string]bool, len(doc.Links))
+	tuples := make(map[string]bool, len(doc.Links))
 	for _, l := range doc.Links {
-		if err := checkLink(l, nodes, links); err != nil {
+		if err := checkLink(l, nodes, links, tuples); err != nil {
 			return err
 		}
 
 		links[l.ID] = true
+		tuples[CanonicalLinkID(l)] = true
 	}
 
 	return nil
@@ -80,13 +82,17 @@ func checkNode(n Node, seen map[string]bool) error {
 	return nil
 }
 
-func checkLink(l Link, nodes, seen map[string]bool) error {
+func checkLink(l Link, nodes, seen, tuples map[string]bool) error {
 	if l.ID == "" {
 		return structural("link id is required")
 	}
 
 	if seen[l.ID] {
 		return structural("link id %q is duplicated", l.ID)
+	}
+
+	if tuples[CanonicalLinkID(l)] {
+		return structural("%s link from %q to %q is declared more than once", l.Type, l.From, l.To)
 	}
 
 	if !nodes[l.From] || !nodes[l.To] {

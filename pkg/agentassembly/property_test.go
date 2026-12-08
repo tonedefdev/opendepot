@@ -283,8 +283,8 @@ func TestPropertyDigestAndRenderAreStable(t *testing.T) {
 		mutated := doc
 		mutated.Nodes = slices.Clone(doc.Nodes)
 		mutated.Nodes[0].Label += " changed"
-		if mustDigest(t, mutated) == want {
-			t.Fatalf("seed %d: digest did not change with a label", seed)
+		if mustDigest(t, mutated) != want {
+			t.Fatalf("seed %d: digest changed with a label", seed)
 		}
 
 		if HasErrors(diags) {

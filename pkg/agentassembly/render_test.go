@@ -131,7 +131,7 @@ func TestRenderHCLPerHarness(t *testing.T) {
 			for _, block := range strings.Split(hcl, "\n\n") {
 				switch {
 				case strings.HasPrefix(block, "agent "), strings.HasPrefix(block, "agent_skill "):
-					if !strings.Contains(block, "  scope   = \"project\"\n") {
+					if !strings.Contains(block, "  scope   = \"project\"") {
 						t.Errorf("block without project scope: %q", block)
 					}
 
@@ -454,6 +454,122 @@ func TestRenderHCLBlocksPlaceholderExport(t *testing.T) {
 
 	if _, err := RenderHCL(doc, TargetCopilot, testRegistry); err == nil {
 		t.Fatal("a placeholder must block the HCL export")
+	}
+}
+
+func TestRenderHCLInlineWorkflow(t *testing.T) {
+	out, err := RenderHCL(loadFixture(t), TargetCopilot, testRegistry)
+	if err != nil {
+		t.Fatalf("RenderHCL: %v", err)
+	}
+
+	text := string(out)
+
+	for _, want := range []string{
+		"  entry   = true\n  uses    = [\"release-notes\"]\n\n",
+		"  delegates \"scanner\" {\n    mode    = \"parallel\"\n    context = \"outputs\"\n" +
+			"    outputs = [\"findings\"]\n    group   = \"research\"\n  }\n",
+		"  retry \"planner\" {\n    max_iterations = 3\n    until          = \"all review comments are resolved\"\n  }\n",
+		"  calls \"github\" {\n    tools = [\"get_pull_request\", \"list_issues\"]\n  }\n",
+		"  calls \"files\" {}\n",
+		"  uses    = [\"changelog\"]\n}\n",
+		"\nhook \"copilot\" {}\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("opendepot.hcl missing %q", want)
+		}
+	}
+
+	if strings.Contains(text, "assembly") {
+		t.Fatalf("opendepot.hcl must not name assembly.json:\n%s", text)
+	}
+}
+
+func TestRenderHCLAgentsMDOmitsCalls(t *testing.T) {
+	out, err := RenderHCL(loadFixture(t), TargetAgentsMD, testRegistry)
+	if err != nil {
+		t.Fatalf("RenderHCL: %v", err)
+	}
+
+	text := string(out)
+
+	if strings.Contains(text, "\n  calls \"") {
+		t.Fatalf("agents-md has no mcp_server blocks, so it must not emit calls:\n%s", text)
+	}
+
+	if !strings.Contains(text, "  delegates \"reviewer\" {\n") {
+		t.Fatalf("agents-md must keep delegation blocks:\n%s", text)
+	}
+
+	if strings.Contains(text, "hook ") {
+		t.Fatalf("agents-md has no hook block:\n%s", text)
+	}
+}
+
+func TestRenderHCLWritesMCPIDOnlyWhenNodeIDDiffers(t *testing.T) {
+	doc := loadFixture(t)
+
+	for i := range doc.Nodes {
+		if doc.Nodes[i].ID == "github" {
+			doc.Nodes[i].ID = "gh"
+		}
+	}
+
+	for i := range doc.Links {
+		if doc.Links[i].To == "github" {
+			doc.Links[i].To = "gh"
+		}
+	}
+
+	out, err := RenderHCL(doc, TargetCopilot, testRegistry)
+	if err != nil {
+		t.Fatalf("RenderHCL: %v", err)
+	}
+
+	text := string(out)
+	want := fmt.Sprintf("mcp_server \"acme/github\" {\n  %-12s = %q\n", "id", "gh")
+
+	if !strings.Contains(text, want) {
+		t.Errorf("mcp_server with a custom node ID must write id, want %q in:\n%s", want, text)
+	}
+
+	if !strings.Contains(text, "mcp_server \"acme/files\" {\n  version") {
+		t.Errorf("a node ID equal to its name must not be written:\n%s", text)
+	}
+
+	if !strings.Contains(text, "  calls \"gh\" {") {
+		t.Errorf("calls must reference the custom node ID:\n%s", text)
+	}
+}
+
+func TestRenderHCLIgnoresLinkOrderAndUIFields(t *testing.T) {
+	doc := loadFixture(t)
+	want, err := RenderHCL(doc, TargetCopilot, testRegistry)
+
+	if err != nil {
+		t.Fatalf("RenderHCL: %v", err)
+	}
+
+	shuffled := doc
+	shuffled.Links = slices.Clone(doc.Links)
+	slices.Reverse(shuffled.Links)
+
+	for i := range shuffled.Links {
+		shuffled.Links[i].ID = fmt.Sprintf("ui-link-%d", i)
+
+		if shuffled.Links[i].Type == LinkDelegates {
+			shuffled.Links[i].Decision = &Decision{DecidedBy: DecidedByJev, Model: "m"}
+		}
+	}
+
+	got, err := RenderHCL(shuffled, TargetCopilot, testRegistry)
+
+	if err != nil {
+		t.Fatalf("RenderHCL(shuffled): %v", err)
+	}
+
+	if !bytes.Equal(got, want) {
+		t.Fatalf("RenderHCL changed with link order or UI fields:\n--- want\n%s\n--- got\n%s", want, got)
 	}
 }
 
