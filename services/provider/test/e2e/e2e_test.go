@@ -1173,6 +1173,21 @@ var _ = Describe("Provider Immutability", Ordered, func() {
 		immTamperedChecksum = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 	)
 
+	// storedArchiveSHA256 returns the hex SHA-256 of the archive stored under immStoragePath on the Kind node
+	// hostPath that backs the version-controller's modules volume. The distroless image has no shell, so the
+	// bytes are read from the node instead of the pod.
+	storedArchiveSHA256 := func(fileName string) string {
+		nodeOutput, err := exec.Command("kubectl", "get", "nodes", "-o", "jsonpath={.items[0].metadata.name}").Output()
+		Expect(err).NotTo(HaveOccurred(), "Failed to resolve the Kind node name")
+
+		archivePath := filepath.Join(immStoragePath, immUpstreamName, fileName)
+		archiveBytes, err := exec.Command("docker", "exec", strings.TrimSpace(string(nodeOutput)), "cat", archivePath).Output()
+		Expect(err).NotTo(HaveOccurred(), "Failed to read stored archive %s", archivePath)
+
+		digest := sha256.Sum256(archiveBytes)
+		return hex.EncodeToString(digest[:])
+	}
+
 	BeforeAll(func() {
 		By("applying the null-immutable Provider CR with providerConfig.immutable: true")
 		providerYAML := fmt.Sprintf(`
@@ -1242,15 +1257,26 @@ spec:
 	})
 
 	It("should reject a forced re-sync whose archive checksum does not match the recorded checksum", func() {
+		By("reading spec.fileName and fingerprinting the stored archive before the forced re-sync")
+		cmd := exec.Command("kubectl", "get", "version", immVersionName,
+			"-n", immNamespace,
+			"-o", `jsonpath={.spec.fileName}`,
+		)
+		output, err := utils.Run(cmd)
+		Expect(err).NotTo(HaveOccurred())
+		fileName := strings.TrimSpace(output)
+		Expect(fileName).NotTo(BeEmpty(), "spec.fileName not yet set")
+		fingerprintBefore := storedArchiveSHA256(fileName)
+
 		By("tampering with the recorded status checksum and keeping synced true")
 		statusPatch := fmt.Sprintf(`{"status":{"checksum":"%s","synced":true,"syncStatus":"Successfully synced provider"}}`,
 			immTamperedChecksum)
-		cmd := exec.Command("kubectl", "patch", "version", immVersionName,
+		cmd = exec.Command("kubectl", "patch", "version", immVersionName,
 			"-n", immNamespace,
 			"--subresource=status", "--type=merge",
 			"-p", statusPatch,
 		)
-		_, err := utils.Run(cmd)
+		_, err = utils.Run(cmd)
 		Expect(err).NotTo(HaveOccurred(), "Failed to patch Version status checksum")
 
 		By("requesting a forced re-sync")
@@ -1279,8 +1305,11 @@ spec:
 			"-n", immNamespace,
 			"-o", `jsonpath={.status.checksum}`,
 		)
-		output, err := utils.Run(cmd)
+		output, err = utils.Run(cmd)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(output).To(Equal(immTamperedChecksum))
+
+		By("verifying the stored archive bytes were not overwritten")
+		Expect(storedArchiveSHA256(fileName)).To(Equal(fingerprintBefore))
 	})
 })
