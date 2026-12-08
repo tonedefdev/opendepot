@@ -357,6 +357,110 @@ func buildAgentAssemblyArchive(pinned agentassembly.Document, registryHost strin
 	return buf.Bytes(), nil
 }
 
+// agentAssemblyHook describes the hook wiring for one harness. The JSON holds a %[1]s placeholder for the route command.
+type agentAssemblyHook struct {
+	path    string
+	format  string
+	json    string
+	payload string
+	deny    string
+	trust   string
+	label   string
+}
+
+// agentAssemblyHooks lists the harnesses that have a hook. agents-md has no hook, so it has no entry.
+var agentAssemblyHooks = map[string]agentAssemblyHook{
+	agentassembly.TargetCopilot: {
+		path:   ".github/hooks/opendepot.json",
+		format: "copilot-hook",
+		json: `{
+  "version": 1,
+  "hooks": {
+    "preToolUse": [
+      {"type": "command", "matcher": "task", "bash": "%[1]s"},
+      {"type": "command", "matcher": "skill", "bash": "%[1]s"}
+    ]
+  }
+}`,
+		payload: "The route reads the delegation target from agent_type and the skill from skill.",
+		deny:    `{"permissionDecision": "deny", "permissionDecisionReason": "..."}`,
+		trust:   "Headless runs need --trust-folder for the repo hooks to load. Interactive trust prompts are not checked; check the Copilot CLI if it asks.",
+		label:   "verified with the real model (Step 16b) and payload replay (Step 16a) (delegation; skill not verified)",
+	},
+	agentassembly.TargetClaude: {
+		path:   ".claude/settings.json",
+		format: "claude-hook",
+		json: `{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Agent|Task|Skill",
+        "hooks": [{"type": "command", "command": "%[1]s"}]
+      }
+    ]
+  }
+}`,
+		payload: "The route reads the delegation target from tool_input.subagent_type.",
+		deny:    `{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "..."}}`,
+		trust:   "Trust prompt behavior for the Claude Code hook is unverified; check Claude Code if it asks.",
+		label:   "verified with the real model (Step 16b) and payload replay (Step 16a) (delegation and skill)",
+	},
+	agentassembly.TargetCodex: {
+		path:   ".codex/hooks.json",
+		format: "claude-hook",
+		json: `{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Agent|Skill|Bash|collaborationspawn_agent",
+        "hooks": [{"type": "command", "command": "%[1]s"}]
+      }
+    ]
+  }
+}`,
+		payload: "The route reads the delegation target from tool_input.agent_type and Bash skill reads from tool_input.command.",
+		deny:    `{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "..."}}`,
+		trust:   "Run /hooks in Codex to review and trust the hook before it runs.",
+		label:   "payload replay (Step 16a) PASS; live gate (16b) PASS (delegation gate, worker spawn not observed; skill via Bash)",
+	},
+	agentassembly.TargetGrok: {
+		path:   ".grok/hooks/opendepot.json",
+		format: "grok-hook",
+		json: `{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "spawn_subagent|read_file",
+        "hooks": [{"type": "command", "command": "%[1]s"}]
+      }
+    ]
+  }
+}`,
+		payload: "The route reads the delegation target from tool_input.subagent_type and the skill file from tool_input.target_file.",
+		deny:    `{"decision": "deny", "reason": "..."}`,
+		trust:   "Run /hooks-trust in Grok to trust the hook before it runs.",
+		label:   "verified with the real model (Step 16b) and payload replay (Step 16a) (delegation and skill)",
+	},
+	agentassembly.TargetAntigravity: {
+		path:   ".agents/hooks.json",
+		format: "antigravity-hook",
+		json: `{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "invoke_subagent|read_file",
+        "hooks": [{"type": "command", "command": "%[1]s"}]
+      }
+    ]
+  }
+}`,
+		payload: "The route reads the delegation target from toolCall.args.TypeName and the skill file from toolCall.args.Path. Antigravity runs the hook from the .agents directory, so the command passes --assembly ../assembly.json, relative to that directory.",
+		deny:    `{"decision": "deny", "reason": "..."}`,
+		trust:   "Trust prompt behavior for the Antigravity hook is unverified; check Antigravity if it asks.",
+		label:   "verified with the real model (Step 16b) and payload replay (Step 16a) (delegation and skill)",
+	},
+}
+
 // agentAssemblyReadme describes how to install the exported agents and wire the assembly route command.
 func agentAssemblyReadme(digest, target string) string {
 	return fmt.Sprintf(`# Agent assembly
@@ -371,10 +475,74 @@ opendepot.hcl into the directory where you run OpenDepot, and keep assembly.json
 
 ## Wire the route
 
-Run the delegation hook through opendepot assembly route. Pass the digest from assembly.json, the source and
-destination agent IDs, and the link ID. The command returns whether the handoff is allowed and how many retry
-iterations have been used. Send each handoff through the route before the agent delegates or retries.
-`, digest, target)
+The harness hook runs opendepot assembly route for each delegation and skill read. The hook passes the digest from
+assembly.json, the root agent ID, and the harness format. The command reads the caller and the target from the hook
+payload on stdin and returns whether the call is allowed. Send each delegation and skill read through the route
+before the agent runs it.
+%s`, digest, target, agentAssemblyHookSection(digest, target))
+}
+
+// agentAssemblyHookSection renders the hook file, command, examples, trust step, and verification label for the
+// selected harness. It returns an empty string for a harness without a hook.
+func agentAssemblyHookSection(digest, target string) string {
+	hook, ok := agentAssemblyHooks[target]
+	if !ok {
+		return ""
+	}
+
+	// Antigravity runs the hook from the hook directory, so the assembly path is relative to it.
+	assemblyPath := "assembly.json"
+	if target == agentassembly.TargetAntigravity {
+		assemblyPath = "../assembly.json"
+	}
+
+	command := fmt.Sprintf("opendepot assembly route --assembly %s --digest %s --root <root> --format %s", assemblyPath, digest, hook.format)
+
+	return fmt.Sprintf(`
+## Hook
+
+Apply writes these entries into %s in your repository and merges them with any hook entries already in that file. It
+does not replace the file. The file contains:
+
+~~~json
+%s
+~~~
+
+The hook runs this command. Apply substitutes the root agent ID for the <root> placeholder when it writes the hook
+file, so <root> is only a placeholder in this README:
+
+~~~sh
+%s
+~~~
+
+The route arguments are:
+
+- --assembly: the path to the assembly.json that apply wrote.
+- --digest: the digest recorded at apply. Hook formats require it and deny when it is empty.
+- --root: the root agent ID, the caller when a hook payload has no agent identity.
+- --format: the hook format for the harness.
+
+The exit codes are:
+
+- 0: the call is allowed. For the JSON hook formats, a deny is also exit 0 and is printed as JSON on stdout.
+- 2: the call is denied, for the text format only. The reason is printed to stderr.
+- 1: the check did not run because of an error. This is not a deny.
+
+%s
+
+Declared: a delegation from the root to a declared agent is allowed. The hook prints nothing and exits 0.
+
+Undeclared: a delegation to an agent with no link from the caller is denied. The hook writes the deny decision to
+stdout and exits 0, and the subagent does not start:
+
+~~~json
+%s
+~~~
+
+%s OpenDepot never writes a trust store, so the trust step is yours.
+
+Verification: %s
+`, hook.path, fmt.Sprintf(hook.json, command), command, hook.payload, hook.deny, hook.trust, hook.label)
 }
 
 // decodeAgentAssemblyGraph reads the assembly graph from the request body and enforces the request limits. It

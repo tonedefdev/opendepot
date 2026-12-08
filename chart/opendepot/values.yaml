@@ -447,7 +447,7 @@ scanning:
     schedule: "0 2 * * *"
     image:
       repository: aquasec/trivy
-      tag: "0.76.2"
+      tag: "0.77.0"
     # GID for the trivy-db-updater pod and container.
     runAsGroup: 65532
     resources:

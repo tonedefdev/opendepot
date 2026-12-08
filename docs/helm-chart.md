@@ -413,7 +413,7 @@ The `scanning` section controls Trivy-based vulnerability scanning for modules a
 | `scanning.cache.size` | string | Size of the Trivy DB cache PVC. Default: `1Gi` |
 | `scanning.dbUpdater.schedule` | string | Cron schedule for the Trivy DB update job. Default: `"0 2 * * *"` |
 | `scanning.dbUpdater.image.repository` | string | Trivy image repository for the db-updater CronJob. Default: `aquasec/trivy` |
-| `scanning.dbUpdater.image.tag` | string | Trivy image tag for the db-updater CronJob. Default: `"0.70.0"` |
+| `scanning.dbUpdater.image.tag` | string | Trivy image tag for the db-updater CronJob. Default: `"0.77.0"` |
 
 !!! note
     `blockOnCritical` and `blockOnHigh` are cluster-wide floors. For per-finding exemptions without loosening enforcement everywhere, create a namespaced [`ScanPolicy`](reference/api.md#scanpolicy) resource instead of relaxing these flags. See [Policy Enforcement](configuration/scanning.md#policy-enforcement). The chart installs the `ScanPolicy` CRD and grants the version controller `get`/`list`/`watch` on `scanpolicies` automatically — no additional values are required to use it.

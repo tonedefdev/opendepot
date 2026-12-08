@@ -911,9 +911,72 @@ func TestAgentAssemblyDiagnosticsPath(t *testing.T) {
 func TestAgentAssemblyReadme(t *testing.T) {
 	readme := agentAssemblyReadme("sha256:abc", agentassembly.TargetClaude)
 
-	for _, want := range []string{"sha256:abc", "Target: claude", "opendepot assembly route"} {
+	for _, want := range []string{"sha256:abc", "Target: claude", "opendepot assembly route", ".claude/settings.json", "--format claude-hook", "verified with the real model (Step 16b) and payload replay (Step 16a) (delegation and skill)"} {
 		if !strings.Contains(readme, want) {
 			t.Fatalf("README missing %q", want)
+		}
+	}
+
+	for _, unwanted := range []string{".codex/hooks.json", ".grok/hooks", "--from", "--to"} {
+		if strings.Contains(readme, unwanted) {
+			t.Fatalf("claude README must not contain %q", unwanted)
+		}
+	}
+}
+
+func TestAgentAssemblyReadmeHookPerTarget(t *testing.T) {
+	tests := []struct {
+		target string
+		path   string
+		format string
+		label  string
+		trust  string
+	}{
+		{agentassembly.TargetCopilot, ".github/hooks/opendepot.json", "copilot-hook", "verified with the real model (Step 16b) and payload replay (Step 16a) (delegation; skill not verified)", "Headless runs need --trust-folder for the repo hooks to load. Interactive trust prompts are not checked; check the Copilot CLI if it asks."},
+		{agentassembly.TargetClaude, ".claude/settings.json", "claude-hook", "verified with the real model (Step 16b) and payload replay (Step 16a) (delegation and skill)", "Trust prompt behavior for the Claude Code hook is unverified; check Claude Code if it asks."},
+		{agentassembly.TargetCodex, ".codex/hooks.json", "claude-hook", "payload replay (Step 16a) PASS; live gate (16b) PASS (delegation gate, worker spawn not observed; skill via Bash)", "Run /hooks in Codex to review and trust the hook before it runs."},
+		{agentassembly.TargetGrok, ".grok/hooks/opendepot.json", "grok-hook", "verified with the real model (Step 16b) and payload replay (Step 16a) (delegation and skill)", "Run /hooks-trust in Grok to trust the hook before it runs."},
+		{agentassembly.TargetAntigravity, ".agents/hooks.json", "antigravity-hook", "verified with the real model (Step 16b) and payload replay (Step 16a) (delegation and skill)", "Trust prompt behavior for the Antigravity hook is unverified; check Antigravity if it asks."},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.target, func(t *testing.T) {
+			readme := agentAssemblyReadme("sha256:abc", tt.target)
+
+			for _, want := range []string{
+				"## Hook",
+				"merges them with any hook entries already in that file. It",
+				"does not replace the file.",
+				"Apply substitutes the root agent ID for the <root> placeholder",
+				tt.path,
+				"--digest sha256:abc --root <root> --format " + tt.format,
+				"- --digest: the digest recorded at apply. Hook formats require it and deny when it is empty.",
+				"- 2: the call is denied, for the text format only.",
+				"- 1: the check did not run because of an error. This is not a deny.",
+				"Declared:",
+				"Undeclared:",
+				"OpenDepot never writes a trust store",
+				tt.trust,
+				"Verification: " + tt.label,
+			} {
+				if !strings.Contains(readme, want) {
+					t.Fatalf("README missing %q", want)
+				}
+			}
+
+			for _, unwanted := range []string{"Copy the hook file", "if it asks before the first run"} {
+				if strings.Contains(readme, unwanted) {
+					t.Fatalf("README must not contain %q", unwanted)
+				}
+			}
+		})
+	}
+
+	readme := agentAssemblyReadme("sha256:abc", agentassembly.TargetAgentsMD)
+
+	for _, unwanted := range []string{"## Hook", "Verification:", "--format"} {
+		if strings.Contains(readme, unwanted) {
+			t.Fatalf("agents-md README must not contain %q", unwanted)
 		}
 	}
 }

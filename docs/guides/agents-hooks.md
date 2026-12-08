@@ -65,7 +65,7 @@ Claude Code merges hook settings across user, project, and managed levels. A hoo
 
 ## Codex
 
-Add this to `.codex/hooks.json` in the project root. The `".*"` matcher covers every tool that `PreToolUse` fires for.
+Add this to `.codex/hooks.json` in the project root. The `".*"` matcher covers every tool that `PreToolUse` fires for. This is the verify hook, which checks every tool call. It is separate from the `assembly route` hook, whose narrower matcher is listed in [Agent hooks by Harness](hooks.md#codex).
 
 ```json
 {
@@ -109,7 +109,7 @@ Add this to `.github/hooks/opendepot.json`. Copilot's `preToolUse` event fires f
 
 The hook reads the tool call from stdin and checks `toolArgs.command`. When the check fails, it prints a JSON `permissionDecision: deny` with the reason and exits 0. A non-zero exit also blocks the call, but the agent receives only `hook exited with code 2`. The Windows PowerShell form is not covered here because it has not been tested.
 
-Copilot loads project hooks only when the folder is trusted. Add the project path to `trustedFolders` in your Copilot config (`~/.copilot/config.json`). In testing, an untrusted project's hook did not run.
+Copilot loads project hooks only when the folder is trusted. Add the project path to `trustedFolders` in your Copilot config (`~/.copilot/config.json`). For a headless `copilot -p` run, pass `--trust-folder` instead. It applies to that session only. In testing, an untrusted project's hook did not run.
 
 ### Example run
 

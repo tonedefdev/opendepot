@@ -310,7 +310,7 @@ Provider binary and source scanning (`scanning.providerScanning`) requires an ad
 | `scanning.cache.size` | `5Gi` | Size of the Trivy DB cache PVC. The vulnerability DB and its extracted copy need more than 1Gi |
 | `scanning.dbUpdater.schedule` | `0 2 * * *` | Cron schedule for the Trivy DB update job |
 | `scanning.dbUpdater.image.repository` | `aquasec/trivy` | Image for the DB updater CronJob |
-| `scanning.dbUpdater.image.tag` | `0.70.0` | Tag for the DB updater image |
+| `scanning.dbUpdater.image.tag` | `0.77.0` | Tag for the DB updater image |
 
 ### Branch Sourcing
 
