@@ -104,11 +104,12 @@ var _ = Describe("Schematic write authorization", Label("schematics"), Ordered, 
 		chartPath, err := utils.GetChartPath()
 		ExpectWithOffset(1, err).NotTo(HaveOccurred())
 
-		By("enabling anonymous auth so an unauthenticated Schematic write reaches the authorization check")
+		By("enabling Assembly Line and anonymous auth so an unauthenticated Schematic write reaches the authorization check")
 		cmd := exec.Command("helm", "upgrade", helmReleaseName, chartPath,
 			"--namespace", namespace,
 			"--reuse-values",
 			"--set", "server.anonymousAuth=true",
+			"--set", "assembly.enabled=true",
 			"--wait",
 			"--timeout", "5m",
 		)
@@ -126,16 +127,17 @@ var _ = Describe("Schematic write authorization", Label("schematics"), Ordered, 
 		chartPath, err := utils.GetChartPath()
 		ExpectWithOffset(1, err).NotTo(HaveOccurred())
 
-		By("restoring anonymous auth to false")
+		By("restoring Assembly Line and anonymous auth to their defaults")
 		cmd := exec.Command("helm", "upgrade", helmReleaseName, chartPath,
 			"--namespace", namespace,
 			"--reuse-values",
 			"--set", "server.anonymousAuth=false",
+			"--set", "assembly.enabled=false",
 			"--wait",
 			"--timeout", "5m",
 		)
 		_, err = utils.Run(cmd)
-		ExpectWithOffset(1, err).NotTo(HaveOccurred(), "Failed to restore anonymous auth")
+		ExpectWithOffset(1, err).NotTo(HaveOccurred(), "Failed to restore Assembly Line and anonymous auth")
 	})
 
 	It("denies an anonymous Schematic create with reason anonymous", func() {
