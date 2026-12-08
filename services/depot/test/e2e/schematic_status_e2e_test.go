@@ -182,7 +182,7 @@ spec:
 			"-n", namespace,
 			"--subresource", "status",
 			"--type", "merge",
-			"-p", `{"status":{"synced":true}}`,
+			"-p", `{"status":{"synced":true,"syncStatus":"Synced"}}`,
 		)
 		_, err := utils.Run(patchCmd)
 		Expect(err).NotTo(HaveOccurred())
