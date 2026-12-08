@@ -141,6 +141,7 @@ define SERVICE_RULES
 
 build-$(1):
 	docker build --platform $(PLATFORM) \
+		$(if $(filter ui docs,$(1)),--build-arg APK_PATCH_STAMP=$(TAG)) \
 		-t $(REGISTRY)/$(1):$(TAG) \
 		-f $($(1)_PATH)/Dockerfile \
 		$($(1)_CONTEXT)
@@ -189,6 +190,11 @@ test-e2e:
 	  echo "=== Running e2e tests for $$svc ==="; \
 	  $(MAKE) -C services/$$svc test-e2e || exit 1; \
 	done
+
+## Run the liveharness tests selected by -run Live (local logins required; not run in CI). This includes the mock tier TestLiveHarnessMockHookRoute and the live copilot run TestLiveCopilotHookRoute.
+.PHONY: test-live-harness
+test-live-harness:
+	go test -tags liveharness ./cli/ -run Live -count=1 -v
 
 GO_WORK_MODULES = $(shell go work edit -json | python3 -c 'import sys,json; print(" ".join(d["DiskPath"] for d in json.load(sys.stdin)["Use"]))')
 
