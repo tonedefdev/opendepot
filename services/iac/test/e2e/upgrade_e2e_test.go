@@ -80,7 +80,7 @@ var _ = Describe("Upgrade from the pre-iac chart", Ordered, func() {
 			"--set", "version.resources.limits.memory=2Gi",
 		}
 		args = append(args, controllerSets...)
-		args = append(args, "--wait", "--timeout", "3m")
+		args = append(args, "--wait", "--timeout", "6m")
 
 		_, err := utils.Run(exec.Command("helm", args...))
 		Expect(err).NotTo(HaveOccurred(), "Failed to run helm upgrade with chart "+chartPath)

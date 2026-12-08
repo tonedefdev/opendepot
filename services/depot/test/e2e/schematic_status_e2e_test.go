@@ -177,12 +177,22 @@ spec:
 		By("creating the Agent Version that the agent controller would create for the Agent")
 		schematicStatusApply(versionManifest)
 
+		By("marking the Agent Version synced (scanning is disabled in the depot e2e suite)")
+		patchCmd := exec.Command("kubectl", "patch", "version", schematicStatusVersionCRName,
+			"-n", namespace,
+			"--subresource", "status",
+			"--type", "merge",
+			"-p", `{"status":{"synced":true}}`,
+		)
+		_, err := utils.Run(patchCmd)
+		Expect(err).NotTo(HaveOccurred())
+
 		By("waiting for the Agent Version to sync")
 		Eventually(func(g Gomega) {
 			synced, err := schematicStatusField("version", schematicStatusVersionCRName, "{.status.synced}")
 			g.Expect(err).NotTo(HaveOccurred())
 			g.Expect(synced).To(Equal("true"))
-		}, 10*time.Minute, 10*time.Second).Should(Succeed())
+		}, 2*time.Minute, 10*time.Second).Should(Succeed())
 
 		By("verifying the reference is Available and the Schematic is valid")
 		Eventually(func(g Gomega) {
