@@ -104,6 +104,11 @@ spec:
     repoUrl: https://github.com/tonedefdev/opendepot
     path: .github/agents
     tagPrefix: opendepot-
+    githubClientConfig:
+      useAuthenticatedClient: true
+    storageConfig:
+      fileSystem:
+        directoryPath: /data/modules
   versions:
   - version: "%s"
 `, schematicStatusAgentCRName, namespace, schematicStatusAgentVersion)
@@ -127,6 +132,11 @@ spec:
     repoUrl: https://github.com/tonedefdev/opendepot
     path: .github/agents
     tagPrefix: opendepot-
+    githubClientConfig:
+      useAuthenticatedClient: true
+    storageConfig:
+      fileSystem:
+        directoryPath: /data/modules
 `, schematicStatusVersionCRName, namespace, schematicStatusAgentCRName, namespace, schematicStatusAgentVersion)
 
 	BeforeAll(func() {
