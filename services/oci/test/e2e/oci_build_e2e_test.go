@@ -178,21 +178,20 @@ spec:
         type: Unconfined
       appArmorProfile:
         type: Unconfined
-  ephemeralContainers:
-  - name: debug
-    image: %s
-    securityContext:
-      allowPrivilegeEscalation: false
-      readOnlyRootFilesystem: true
-      runAsNonRoot: true
-      runAsUser: 1000
-      capabilities:
-        drop: ["ALL"]
-      seccompProfile:
-        type: RuntimeDefault
-`, ociBuildsNamespace, ociBuildKitImage, ociBuildKitImage)
+`, ociBuildsNamespace, ociBuildKitImage)
 
-			output, err := ociE2EApply(manifest)
+			_, err := ociE2EApply(manifest)
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(func() {
+				cmd := exec.Command("kubectl", "delete", "pod", "e2e-ephemeral-build",
+					"-n", ociBuildsNamespace, "--ignore-not-found", "--wait=false")
+				_, _ = utils.Run(cmd)
+			})
+
+			patch := fmt.Sprintf(`{"spec":{"ephemeralContainers":[{"name":"debug","image":%q}]}}`, ociBuildKitImage)
+			cmd := exec.Command("kubectl", "patch", "pod", "e2e-ephemeral-build",
+				"-n", ociBuildsNamespace, "--subresource=ephemeralcontainers", "--type=merge", "-p", patch)
+			output, err := utils.Run(cmd)
 			Expect(err).To(HaveOccurred())
 			Expect(output).To(ContainSubstring("ephemeral containers are not allowed in build pods"))
 		})
