@@ -340,7 +340,7 @@ jobs:
       - name: Load BuildKit image into kind
         if: matrix.oci_builds
         run: |
-          docker pull moby/buildkit:v0.35.1-rootless@sha256:7d02292556e66feea6d2d89b7ec143503b57e4f59a4efc6b7ece8547e4d3e5be
+          docker pull --platform linux/amd64 moby/buildkit:v0.35.1-rootless@sha256:7d02292556e66feea6d2d89b7ec143503b57e4f59a4efc6b7ece8547e4d3e5be
           kind load docker-image moby/buildkit:v0.35.1-rootless@sha256:7d02292556e66feea6d2d89b7ec143503b57e4f59a4efc6b7ece8547e4d3e5be --name opendepot-test-e2e
 
       - name: Run e2e tests
