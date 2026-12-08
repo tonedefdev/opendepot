@@ -494,32 +494,36 @@ func TestAssemblyExportReturnsArchive(t *testing.T) {
 	}
 
 	files := assemblyTestUnzip(t, recorder.Body.Bytes())
-	for _, name := range []string{"opendepot.hcl", "assembly.json", "README.md"} {
+	for _, name := range []string{"opendepot.hcl", "README.md"} {
 		if _, ok := files[name]; !ok {
 			t.Fatalf("archive is missing %s; files: %v", name, assemblyTestFileNames(files))
 		}
+	}
+
+	if _, ok := files["assembly.json"]; ok {
+		t.Fatalf("archive must not contain assembly.json; files: %v", assemblyTestFileNames(files))
 	}
 
 	if len(files) <= 3 {
 		t.Fatalf("archive holds no platform agent files; files: %v", assemblyTestFileNames(files))
 	}
 
-	var manifest agentassembly.AssemblyManifest
-	if err := json.Unmarshal(files["assembly.json"], &manifest); err != nil {
-		t.Fatalf("decode assembly.json: %v", err)
-	}
-
-	if manifest.Graph.Nodes[0].Ref.Version != "1.0.0" {
-		t.Fatalf("expected the latest version pinned to 1.0.0, got %q", manifest.Graph.Nodes[0].Ref.Version)
-	}
-
-	digest, err := agentassembly.Digest(manifest.Graph)
+	parsed, err := agentassembly.ParseHCL(files["opendepot.hcl"])
 	if err != nil {
-		t.Fatalf("digest pinned graph: %v", err)
+		t.Fatalf("parse opendepot.hcl: %v", err)
 	}
 
-	if manifest.Digest != digest {
-		t.Fatalf("assembly.json digest %q does not match the pinned graph %q", manifest.Digest, digest)
+	if parsed.Nodes[0].Ref.Version != "1.0.0" {
+		t.Fatalf("expected the latest version pinned to 1.0.0, got %q", parsed.Nodes[0].Ref.Version)
+	}
+
+	digest, err := agentassembly.Digest(parsed)
+	if err != nil {
+		t.Fatalf("digest parsed opendepot.hcl: %v", err)
+	}
+
+	if !strings.Contains(string(files["README.md"]), "Assembly digest: "+digest+"\n") {
+		t.Fatalf("opendepot.hcl digest %q does not match the pinned digest in README.md", digest)
 	}
 
 	if !strings.Contains(string(files["README.md"]), digest) {
