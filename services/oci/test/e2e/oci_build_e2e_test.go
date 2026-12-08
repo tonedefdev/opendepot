@@ -31,6 +31,9 @@ import (
 // ociBuildsNamespace is where the chart renders the build namespace and the ValidatingAdmissionPolicy binding.
 const ociBuildsNamespace = "opendepot-builds"
 
+// ociBuildKitImage is the pinned BuildKit image from chart/opendepot/values.yaml. The build admission policy only allows this reference.
+const ociBuildKitImage = "moby/buildkit:v0.35.1-rootless@sha256:7d02292556e66feea6d2d89b7ec143503b57e4f59a4efc6b7ece8547e4d3e5be"
+
 // ociBuildE2EOwner is a GitHub owner that the happy-path build spec builds from. It must be in allowedRepoOwners.
 var ociBuildE2EOwner = os.Getenv("OCI_BUILD_E2E_REPO_OWNER")
 
@@ -126,9 +129,22 @@ spec:
   containers:
   - name: buildkit
     image: %s
+    resources:
+      limits:
+        cpu: "1"
+        memory: 1Gi
+        ephemeral-storage: 1Gi
     securityContext:
       privileged: true
-`, ociBuildsNamespace, "moby/buildkit:v0.35.1-rootless")
+      runAsUser: 1000
+      readOnlyRootFilesystem: true
+      capabilities:
+        drop: ["ALL"]
+      seccompProfile:
+        type: Unconfined
+      appArmorProfile:
+        type: Unconfined
+`, ociBuildsNamespace, ociBuildKitImage)
 
 			output, err := ociE2EApply(manifest)
 			Expect(err).To(HaveOccurred())
@@ -146,12 +162,35 @@ spec:
   serviceAccountName: opendepot-build
   automountServiceAccountToken: false
   containers:
-  - name: helper
-    image: busybox:1.36
+  - name: buildkit
+    image: %s
+    resources:
+      limits:
+        cpu: "1"
+        memory: 1Gi
+        ephemeral-storage: 1Gi
+    securityContext:
+      runAsUser: 1000
+      readOnlyRootFilesystem: true
+      capabilities:
+        drop: ["ALL"]
+      seccompProfile:
+        type: Unconfined
+      appArmorProfile:
+        type: Unconfined
   ephemeralContainers:
   - name: debug
-    image: busybox:1.36
-`, ociBuildsNamespace)
+    image: %s
+    securityContext:
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      runAsNonRoot: true
+      runAsUser: 1000
+      capabilities:
+        drop: ["ALL"]
+      seccompProfile:
+        type: RuntimeDefault
+`, ociBuildsNamespace, ociBuildKitImage, ociBuildKitImage)
 
 			output, err := ociE2EApply(manifest)
 			Expect(err).To(HaveOccurred())
