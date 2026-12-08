@@ -24,6 +24,8 @@ A `delegates` link has a mode and a context.
 
 A `retry` link has `maxIterations` from 1 to 10 and an `until` exit condition of up to 512 characters. The target must be an ancestor of the source.
 
+In `opendepot.hcl`, declare the same links inside the `agent` block. See [Agent workflows](../reference/cli.md#agent-workflows).
+
 ## Build a graph in the UI
 
 Open **Assembly Line** and select **Agent** in the header. The Agent canvas works like the IaC canvas.
@@ -77,15 +79,18 @@ When Jev cannot be reached, the saved decision is used. The handoff response set
 
 ## Export
 
-Export an agent assembly as a ZIP file. The archive contains the agent files for each target.
+Export an agent assembly as a ZIP file. The archive contains the platform agent files for the harness you choose, `opendepot.hcl`, and `README.md`. The workflow is held only in `opendepot.hcl`, so the archive has no `assembly.json`.
 
 | Target | Output |
 |--------|--------|
 | `copilot` | Agent files for GitHub Copilot. |
 | `claude` | Agent files for Claude Code. |
+| `codex` | Agent files for Codex. |
+| `grok` | Agent files for Grok. |
+| `antigravity` | Agent files for Antigravity. |
 | `agents-md` | An `AGENTS.md` file that describes the graph. |
 
-Export is blocked when a validation error is present.
+Copy `opendepot.hcl` into the directory where you run `opendepot apply`. The `README.md` in the archive shows the hook command for the harness. Export is blocked when a validation error is present.
 
 ## Enforce the graph with a hook
 
@@ -95,15 +100,17 @@ The hook does not fix a target. The harness sends the tool call as JSON on stdin
 
 ```bash
 opendepot assembly route \
-  --assembly ./assembly.json \
+  --assembly opendepot.hcl \
   --digest <sha> \
   --root <root> \
   --format copilot-hook
 ```
 
+`--assembly` defaults to `opendepot.hcl`, so the hook can omit it when the harness runs it from the project root. The route parses `opendepot.hcl` in memory and writes no cache. Antigravity runs the hook from `.agents/`, so its command passes `--assembly ../opendepot.hcl`.
+
 | Flag | Required | Description |
 |------|----------|-------------|
-| `--assembly` | Yes | Path to the exported assembly. |
+| `--assembly` | No | Path to the `opendepot.hcl` that holds the workflow. Defaults to `opendepot.hcl`. |
 | `--digest` | No | Assembly digest recorded at apply. A different digest denies the call with reason `digest_mismatch`. An empty value skips the check for `text`. A hook format requires a non-empty digest and denies when it is empty. |
 | `--root` | No | Entry agent ID. The caller when the hook payload has no agent identity. |
 | `--state` | No | Path to the retry counter state file. |
@@ -123,7 +130,7 @@ Match the subagent tool name in the hook configuration.
     ```json
     {
       "matcher": "task|skill",
-      "command": "opendepot assembly route --assembly ./assembly.json --digest <sha> --root <root> --format copilot-hook"
+      "command": "opendepot assembly route --assembly opendepot.hcl --digest <sha> --root <root> --format copilot-hook"
     }
     ```
 
@@ -134,7 +141,7 @@ Match the subagent tool name in the hook configuration.
     ```json
     {
       "matcher": "Agent|Task|Skill",
-      "command": "opendepot assembly route --assembly ./assembly.json --digest <sha> --root <root> --format claude-hook"
+      "command": "opendepot assembly route --assembly opendepot.hcl --digest <sha> --root <root> --format claude-hook"
     }
     ```
 
