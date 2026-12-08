@@ -355,6 +355,147 @@ func (f *fakeRegistry) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func installEntryFixture(t *testing.T, project string, installed string) (*stagedEntry, string) {
+	t.Helper()
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "SKILL.md"), []byte("staged\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	h1, err := dirHashTree(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dst := filepath.Join(project, "skills", "review")
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(dst, "SKILL.md"), []byte(installed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	return &stagedEntry{entry: entry{kind: kindSkill}, root: src, h1: h1}, filepath.Join("skills", "review")
+}
+
+func TestInstallEntryRefusesLocallyEditedSkillWithoutForce(t *testing.T) {
+	project := t.TempDir()
+	recorded := "recorded\n"
+	a := &app{dir: project}
+	recordedHash, err := installedSkillHash(t, project, recorded)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s, rel := installEntryFixture(t, project, "edited by hand\n")
+	target := installTarget{label: "copilot", path: rel}
+	err = a.installEntry(s, target, recordedHash, false)
+	if err == nil || !strings.Contains(err.Error(), rel) {
+		t.Fatalf("installEntry() without --force did not refuse the edited skill: %v", err)
+	}
+
+	got, err := os.ReadFile(filepath.Join(project, rel, "SKILL.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if string(got) != "edited by hand\n" {
+		t.Fatalf("installEntry() overwrote the edited skill without --force: %q", got)
+	}
+}
+
+func TestInstallEntryRefusesUnrecordedFileWithoutForce(t *testing.T) {
+	project := t.TempDir()
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "reviewer.md"), []byte("staged\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	rel := filepath.Join("agents", "reviewer.md")
+	if err := os.MkdirAll(filepath.Join(project, "agents"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(project, rel), []byte("unrecorded\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	s := &stagedEntry{entry: entry{kind: kindAgent}, pkgName: "reviewer", root: src}
+	a := &app{dir: project}
+	err := a.installEntry(s, installTarget{label: "copilot", path: rel}, "", false)
+	if err == nil || !strings.Contains(err.Error(), rel) {
+		t.Fatalf("installEntry() without --force did not refuse the unrecorded file: %v", err)
+	}
+
+	got, err := os.ReadFile(filepath.Join(project, rel))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if string(got) != "unrecorded\n" {
+		t.Fatalf("installEntry() overwrote the unrecorded file without --force: %q", got)
+	}
+}
+
+func TestInstallEntryOverwritesLocallyEditedSkillWithForce(t *testing.T) {
+	project := t.TempDir()
+	recordedHash, err := installedSkillHash(t, project, "recorded\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s, rel := installEntryFixture(t, project, "edited by hand\n")
+	a := &app{dir: project}
+	if err := a.installEntry(s, installTarget{label: "copilot", path: rel}, recordedHash, true); err != nil {
+		t.Fatalf("installEntry() with --force: %v", err)
+	}
+
+	got, err := os.ReadFile(filepath.Join(project, rel, "SKILL.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if string(got) != "staged\n" {
+		t.Fatalf("installEntry() with --force did not overwrite the skill: %q", got)
+	}
+}
+
+func TestInstallEntryOverwritesUnmodifiedSkillWithoutForce(t *testing.T) {
+	project := t.TempDir()
+	recordedHash, err := installedSkillHash(t, project, "recorded\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s, rel := installEntryFixture(t, project, "recorded\n")
+	a := &app{dir: project}
+	if err := a.installEntry(s, installTarget{label: "copilot", path: rel}, recordedHash, false); err != nil {
+		t.Fatalf("installEntry() for an unmodified skill: %v", err)
+	}
+
+	got, err := os.ReadFile(filepath.Join(project, rel, "SKILL.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if string(got) != "staged\n" {
+		t.Fatalf("installEntry() did not update the unmodified skill: %q", got)
+	}
+}
+
+// installedSkillHash returns the directory hash of a skill installed with content, which apply records as the locked
+// hash for that target.
+func installedSkillHash(t *testing.T, project, content string) (string, error) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(content), 0o644); err != nil {
+		return "", err
+	}
+
+	return dirHashTree(dir)
+}
+
 func TestFetchOmitsAuthorizationOnCrossHostRedirect(t *testing.T) {
 	const token = "registry-token"
 	targetAuth := make(chan string, 1)

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -78,7 +79,7 @@ func mustRender(t *testing.T, doc Document, target string) []File {
 func TestRenderGolden(t *testing.T) {
 	doc := loadFixture(t)
 
-	for _, target := range []string{TargetCopilot, TargetClaude, TargetAgentsMD} {
+	for _, target := range []string{TargetCopilot, TargetClaude, TargetCodex, TargetGrok, TargetAntigravity, TargetAgentsMD} {
 		t.Run(target, func(t *testing.T) {
 			files := mustRender(t, doc, target)
 			dir := filepath.Join(goldenRoot, target)
@@ -107,6 +108,55 @@ func TestRenderHCLGolden(t *testing.T) {
 	}
 
 	checkGolden(t, dir, files)
+}
+
+// TestRenderHCLPerHarness checks that each export declares only its own harness, that every block is project scoped,
+// and that mcp_server blocks carry destinations but no source. agents-md skips the MCP blocks and says why.
+func TestRenderHCLPerHarness(t *testing.T) {
+	doc := loadFixture(t)
+
+	for _, target := range validTargets {
+		t.Run(target, func(t *testing.T) {
+			out, err := RenderHCL(doc, target, testRegistry)
+			if err != nil {
+				t.Fatalf("RenderHCL(%s): %v", target, err)
+			}
+
+			hcl := string(out)
+			wantHeader := fmt.Sprintf("opendepot {\n  registry = %q\n  targets  = [%q]\n}\n", testRegistry, target)
+			if !strings.HasPrefix(hcl, wantHeader) {
+				t.Fatalf("header = %q, want prefix %q", hcl, wantHeader)
+			}
+
+			for _, block := range strings.Split(hcl, "\n\n") {
+				switch {
+				case strings.HasPrefix(block, "agent "), strings.HasPrefix(block, "agent_skill "):
+					if !strings.Contains(block, "  scope   = \"project\"\n") {
+						t.Errorf("block without project scope: %q", block)
+					}
+
+				case strings.HasPrefix(block, "mcp_server "):
+					if strings.Contains(block, "source") {
+						t.Errorf("mcp_server block has source: %q", block)
+					}
+
+					if !strings.Contains(block, fmt.Sprintf("destinations = [%q]", target)) {
+						t.Errorf("mcp_server destinations do not name %s: %q", target, block)
+					}
+				}
+			}
+
+			if target == TargetAgentsMD {
+				if strings.Contains(hcl, "\nmcp_server ") {
+					t.Errorf("agents-md exports an mcp_server block")
+				}
+
+				if !strings.Contains(hcl, "# mcp_server ") {
+					t.Errorf("agents-md has no mcp_server notice")
+				}
+			}
+		})
+	}
 }
 
 func writeGolden(t *testing.T, dir string, files []File) {
@@ -328,6 +378,30 @@ func TestRenderSanitizesLabels(t *testing.T) {
 	}
 }
 
+func TestRenderHCLRejectsDuplicateMCPLabel(t *testing.T) {
+	doc := loadFixture(t)
+
+	var mcp Node
+	for _, n := range doc.Nodes {
+		if n.Kind == KindMCPServer {
+			mcp = n
+		}
+	}
+
+	if mcp.ID == "" {
+		t.Fatal("fixture has no mcp_server node")
+	}
+
+	mcp.ID += "-copy"
+	doc.Nodes = append(doc.Nodes, mcp)
+
+	label := mcp.Ref.Namespace + "/" + mcp.Ref.Name
+	_, err := RenderHCL(doc, TargetCopilot, testRegistry)
+	if err == nil || !strings.Contains(err.Error(), `mcp_server label "`+label+`" is used by more than one node`) {
+		t.Fatalf("RenderHCL() error = %v, want duplicate mcp_server label %q error", err, label)
+	}
+}
+
 func TestRenderHCLPinsAllNodes(t *testing.T) {
 	doc := loadFixture(t)
 
@@ -340,7 +414,7 @@ func TestRenderHCLPinsAllNodes(t *testing.T) {
 	for _, want := range []string{
 		`agent "planner" {`,
 		`agent_skill "release-notes" {`,
-		`mcp_server "github" {`,
+		`mcp_server "acme/github" {`,
 		`source  = "registry.example.com/acme/release-planner"`,
 		`version = "1.2.0"`,
 	} {

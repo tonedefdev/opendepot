@@ -42,6 +42,7 @@ type routeOptions struct {
 	registry    string
 	summaryFile string
 	format      string
+	digest      string
 }
 
 type routeHandoffRequest struct {
@@ -70,7 +71,7 @@ func assemblyRouteCommand(a *app) *cobra.Command {
 	var opts routeOptions
 	cmd := &cobra.Command{
 		Use:   "route",
-		Short: "Check a hand-off between assembly nodes; exit 0 allows, 2 denies, 1 is an error",
+		Short: "Check a hand-off between assembly nodes; text exits 2 to deny, hook formats print JSON and exit 0; 1 is an error",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			code, err := a.runAssemblyRoute(cmd.Context(), opts)
@@ -95,6 +96,7 @@ func assemblyRouteCommand(a *app) *cobra.Command {
 	cmd.Flags().StringVar(&opts.registry, "registry", "", "registry host for --jev; defaults to the project registry")
 	cmd.Flags().StringVar(&opts.summaryFile, "summary-file", "", "file with a hand-off summary sent with --jev (first 4 KiB only)")
 	cmd.Flags().StringVar(&opts.format, "format", routeFormatText, "deny output: text (stderr), copilot-hook, or claude-hook (JSON on stdout)")
+	cmd.Flags().StringVar(&opts.digest, "digest", "", "assembly digest recorded at apply; a different digest denies with reason digest_mismatch; empty skips the check for text and denies for hook formats")
 
 	for _, f := range []string{"assembly", "from", "to"} {
 		_ = cmd.MarkFlagRequired(f)
@@ -120,6 +122,14 @@ func (a *app) runAssemblyRoute(ctx context.Context, opts routeOptions) (int, err
 	var m agentassembly.AssemblyManifest
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return routeExitError, fmt.Errorf("assembly route: parse assembly: %w", err)
+	}
+
+	if opts.format != routeFormatText && opts.digest == "" {
+		return a.routeDeny(opts.format, "the digest is missing; pass --digest from apply", agentassembly.RouteCodeDigestMismatch)
+	}
+
+	if opts.digest != "" && opts.digest != m.Digest {
+		return a.routeDeny(opts.format, "assembly.json changed after apply; re-apply to refresh the hook", agentassembly.RouteCodeDigestMismatch)
 	}
 
 	state, err := loadRouteState(opts.state)
@@ -299,14 +309,25 @@ func readRouteSummary(path string) (string, error) {
 	return string(buf), nil
 }
 
-// loadRouteState reads the retry counters. A missing file means no retries have been recorded.
+// loadRouteState reads the retry counters. A missing file means no retries have been recorded. The path must not be a
+// symlink, and the read stops one byte past the limit so an oversized file is refused without being read whole.
 func loadRouteState(path string) (agentassembly.RouteState, error) {
 	state := agentassembly.RouteState{}
-	raw, err := os.ReadFile(path)
+	if err := refuseSymlinkedPath(path); err != nil {
+		return nil, fmt.Errorf("assembly route: state path: %w", err)
+	}
+
+	f, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return state, nil
 	}
 
+	if err != nil {
+		return nil, fmt.Errorf("assembly route: read state: %w", err)
+	}
+
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, maxRouteStateBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("assembly route: read state: %w", err)
 	}
@@ -326,6 +347,33 @@ func loadRouteState(path string) (agentassembly.RouteState, error) {
 	return state, nil
 }
 
+// refuseSymlinkedPath refuses path when an existing component of it, or of its parent, is a symlink.
+// The entry directly under the root is exempt because system aliases such as macOS /var and /tmp are
+// symlinks that only root can create.
+func refuseSymlinkedPath(path string) error {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+
+	for cur := abs; filepath.Dir(cur) != cur && filepath.Dir(cur) != string(filepath.Separator); cur = filepath.Dir(cur) {
+		info, err := os.Lstat(cur)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+
+		if err != nil {
+			return err
+		}
+
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refusing to follow symlink %s", cur)
+		}
+	}
+
+	return nil
+}
+
 // saveRouteState writes the retry counters, creating the parent directory when needed.
 func saveRouteState(path string, state agentassembly.RouteState) error {
 	raw, err := json.MarshalIndent(state, "", "  ")
@@ -333,11 +381,15 @@ func saveRouteState(path string, state agentassembly.RouteState) error {
 		return fmt.Errorf("assembly route: encode state: %w", err)
 	}
 
+	if err := refuseSymlinkedPath(path); err != nil {
+		return fmt.Errorf("assembly route: state path: %w", err)
+	}
+
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return fmt.Errorf("assembly route: create state directory: %w", err)
 	}
 
-	if err := os.WriteFile(path, append(raw, '\n'), 0o600); err != nil {
+	if err := writeFileNoFollow(path, append(raw, '\n'), 0o600); err != nil {
 		return fmt.Errorf("assembly route: write state: %w", err)
 	}
 

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -88,6 +89,81 @@ func routeOpts(t *testing.T, assembly, from, to string) routeOptions {
 		to:       to,
 		state:    filepath.Join(t.TempDir(), "state", "assembly-state.json"),
 		format:   routeFormatText,
+	}
+}
+
+func TestRouteFailsClosedOnEmptyDigestForHookFormats(t *testing.T) {
+	a := routeApp(t)
+	opts := routeOpts(t, writeAssembly(t, routeDoc()), routePlanner, routeWorker)
+	opts.format = routeFormatCopilot
+	code, err := a.runAssemblyRoute(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("err = %v", err)
+	}
+
+	if code != routeExitDeny {
+		t.Fatalf("code = %d, want %d", code, routeExitDeny)
+	}
+
+	if !strings.Contains(a.out.(*bytes.Buffer).String(), "the digest is missing") {
+		t.Fatalf("deny reason does not state the digest is missing: %s", a.out.(*bytes.Buffer).String())
+	}
+}
+
+func TestRouteAllowsEmptyDigestForText(t *testing.T) {
+	a := routeApp(t)
+	code, err := a.runAssemblyRoute(context.Background(), routeOpts(t, writeAssembly(t, routeDoc()), routePlanner, routeWorker))
+	if err != nil || code != routeExitAllow {
+		t.Fatalf("code = %d, err = %v", code, err)
+	}
+}
+
+func TestRouteRefusesSymlinkedStateDirectory(t *testing.T) {
+	opts := routeOpts(t, writeAssembly(t, routeDoc()), routePlanner, routeWorker)
+	target := t.TempDir()
+	if err := os.MkdirAll(filepath.Dir(filepath.Dir(opts.state)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Symlink(target, filepath.Dir(opts.state)); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+
+	if err := saveRouteState(opts.state, agentassembly.RouteState{}); err == nil {
+		t.Fatal("expected symlinked state directory to be refused")
+	}
+
+	if _, statErr := os.Stat(filepath.Join(target, "assembly-state.json")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("state was written through the symlink: %v", statErr)
+	}
+}
+
+func TestRouteRefusesSymlinkedStateFile(t *testing.T) {
+	opts := routeOpts(t, writeAssembly(t, routeDoc()), routePlanner, routeWorker)
+	target := filepath.Join(t.TempDir(), "outside.json")
+	if err := os.WriteFile(target, []byte("outside\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.MkdirAll(filepath.Dir(opts.state), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Symlink(target, opts.state); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+
+	if err := saveRouteState(opts.state, agentassembly.RouteState{}); err == nil {
+		t.Fatal("expected symlinked state file to be refused")
+	}
+
+	raw, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if string(raw) != "outside\n" {
+		t.Fatalf("outside file was modified through the symlink: %q", raw)
 	}
 }
 
@@ -206,6 +282,32 @@ func TestRouteDigestMismatchDenies(t *testing.T) {
 	code, err := a.runAssemblyRoute(context.Background(), routeOpts(t, path, routePlanner, routeWorker))
 	if err != nil || code != routeExitDeny {
 		t.Fatalf("code = %d, err = %v", code, err)
+	}
+}
+
+func TestRouteDigestFlagDeniesMismatch(t *testing.T) {
+	doc := routeDoc()
+	path := writeAssembly(t, doc)
+	digest, err := agentassembly.Digest(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	a := routeApp(t)
+	opts := routeOpts(t, path, routePlanner, routeWorker)
+	opts.digest = digest
+	if code, err := a.runAssemblyRoute(context.Background(), opts); err != nil || code != routeExitAllow {
+		t.Fatalf("matching digest: code = %d, err = %v", code, err)
+	}
+
+	opts.digest = "sha256:" + strings.Repeat("0", 64)
+	code, err := a.runAssemblyRoute(context.Background(), opts)
+	if err != nil || code != routeExitDeny {
+		t.Fatalf("mismatched digest: code = %d, err = %v", code, err)
+	}
+
+	if !strings.Contains(a.errOut.(*bytes.Buffer).String(), agentassembly.RouteCodeDigestMismatch) {
+		t.Fatalf("deny output missing %s: %q", agentassembly.RouteCodeDigestMismatch, a.errOut.(*bytes.Buffer).String())
 	}
 }
 
@@ -509,6 +611,23 @@ func TestLoadRouteStateRejectsOversizedFile(t *testing.T) {
 
 	if _, err := loadRouteState(path); err == nil {
 		t.Fatal("expected an oversized state error")
+	}
+}
+
+func TestLoadRouteStateRefusesSymlinkedFile(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target.json")
+	if err := os.WriteFile(target, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	link := filepath.Join(dir, "state.json")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+
+	if _, err := loadRouteState(link); err == nil {
+		t.Fatal("expected a symlinked state file to be refused")
 	}
 }
 

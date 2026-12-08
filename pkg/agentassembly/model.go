@@ -38,9 +38,12 @@ const (
 
 // Export targets.
 const (
-	TargetCopilot  = "copilot"
-	TargetClaude   = "claude"
-	TargetAgentsMD = "agents-md"
+	TargetCopilot     = "copilot"
+	TargetClaude      = "claude"
+	TargetCodex       = "codex"
+	TargetGrok        = "grok"
+	TargetAntigravity = "antigravity"
+	TargetAgentsMD    = "agents-md"
 )
 
 // Decision makers of a link decision.

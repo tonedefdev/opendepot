@@ -1,0 +1,3 @@
+name = "reviewer"
+description = "Reviews the release branch"
+developer_instructions = "# Reviews the release branch\n\n## Tools\n\n- `files/*`\n\n## Delegation\n\n- Retry `planner` up to 3 times until \"all review comments are resolved\" (link `retry-review`).\n\n"

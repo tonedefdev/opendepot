@@ -50,7 +50,7 @@ func TestInstallEntryRefusesSymlinkedParent(t *testing.T) {
 
 	a := &app{dir: project}
 	target := installTarget{path: ".github/skills/review"}
-	if err := a.installEntry(&stagedEntry{}, target); err == nil {
+	if err := a.installEntry(&stagedEntry{}, target, "", false); err == nil {
 		t.Fatal("installEntry() succeeded through a symlinked parent, want error")
 	}
 
@@ -61,6 +61,61 @@ func TestInstallEntryRefusesSymlinkedParent(t *testing.T) {
 
 	if len(entries) != 0 {
 		t.Fatalf("installEntry() wrote %d entries outside the project", len(entries))
+	}
+}
+
+func TestCopyFileRefusesSymlinkAtDestination(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "SKILL.md")
+	if err := os.WriteFile(src, []byte("staged\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	outside := filepath.Join(t.TempDir(), "outside.md")
+	if err := os.WriteFile(outside, []byte("outside\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	dst := filepath.Join(t.TempDir(), "AGENTS.md")
+	if err := os.Symlink(outside, dst); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+
+	if err := copyFile(src, dst, 0o644); err == nil {
+		t.Fatal("copyFile() succeeded through a symlink at the destination, want error")
+	}
+
+	got, err := os.ReadFile(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if string(got) != "outside\n" {
+		t.Fatalf("copyFile() wrote through the symlink: %q", got)
+	}
+}
+
+func TestWriteFileNoFollowRefusesSymlinkAtDestination(t *testing.T) {
+	outside := filepath.Join(t.TempDir(), "outside.json")
+	if err := os.WriteFile(outside, []byte("outside\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	dst := filepath.Join(t.TempDir(), "assembly-state.json")
+	if err := os.Symlink(outside, dst); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+
+	if err := writeFileNoFollow(dst, []byte("written\n"), 0o600); err == nil {
+		t.Fatal("writeFileNoFollow() succeeded through a symlink at the destination, want error")
+	}
+
+	got, err := os.ReadFile(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if string(got) != "outside\n" {
+		t.Fatalf("writeFileNoFollow() wrote through the symlink: %q", got)
 	}
 }
 
@@ -93,7 +148,7 @@ func TestInstallEntryRefusesSymlinkedHomeInstallRoot(t *testing.T) {
 
 	a := &app{dir: t.TempDir()}
 	target := installTarget{path: filepath.Join(home, ".copilot", "skills", "review")}
-	if err := a.installEntry(&stagedEntry{}, target); err == nil {
+	if err := a.installEntry(&stagedEntry{}, target, "", false); err == nil {
 		t.Fatal("installEntry() succeeded through a symlinked home install root, want error")
 	}
 
