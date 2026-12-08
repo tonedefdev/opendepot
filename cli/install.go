@@ -120,8 +120,9 @@ func (a *app) confirm(question string) bool {
 
 // safeInstallPath reports whether a lock-recorded or resolved install path is safe to write or
 // remove. Relative paths must stay inside the project. Absolute paths are only accepted for the
-// user-level layouts <home>/.copilot|.claude/{skills,agents}/<name>, <home>/.agents/skills/<name>, and
-// <home>/.codex/agents/<name>.toml, so a lock file cannot point removals at arbitrary locations.
+// user-level layouts <home>/.copilot|.claude/{skills,agents}/<name>, <home>/.agents/skills/<name>,
+// <home>/.codex/agents/<name>.toml, and the user-level MCP config files <home>/.copilot/mcp-config.json
+// and <home>/.claude.json, so a lock file cannot point removals at arbitrary locations.
 func safeInstallPath(p string) bool {
 	clean := filepath.Clean(p)
 	if !filepath.IsAbs(clean) {
@@ -138,7 +139,12 @@ func safeInstallPath(p string) bool {
 		return false
 	}
 
-	parts := strings.Split(filepath.ToSlash(rel), "/")
+	slashRel := filepath.ToSlash(rel)
+	if slashRel == mcpUserPaths[targetCopilot] || slashRel == mcpUserPaths[targetClaude] {
+		return true
+	}
+
+	parts := strings.Split(slashRel, "/")
 	if len(parts) != 3 {
 		return false
 	}

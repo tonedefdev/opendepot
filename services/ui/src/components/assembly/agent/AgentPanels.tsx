@@ -252,9 +252,9 @@ export interface ExportAgentDialogProps {
   onClose: () => void;
 }
 
-/** Export target picker. A 200 response downloads `agent-assembly.zip`; a 422 shows the structured diagnostics. */
+/** Export target picker. The harness is required and has no default. A 200 response downloads `agent-assembly.zip`; a 422 shows the structured diagnostics. */
 export function ExportAgentDialog({ open, doc, onClose }: ExportAgentDialogProps) {
-  const [target, setTarget] = React.useState<AgentExportTarget>(doc.target);
+  const [target, setTarget] = React.useState<AgentExportTarget | "">("");
   const [running, setRunning] = React.useState(false);
   const [diagnostics, setDiagnostics] = React.useState<AgentDiagnostic[]>([]);
   const [message, setMessage] = React.useState<string | null>(null);
@@ -262,6 +262,10 @@ export function ExportAgentDialog({ open, doc, onClose }: ExportAgentDialogProps
   const hasPlaceholder = doc.nodes.some((node) => node.placeholder);
 
   const runExport = async () => {
+    if (!target) {
+      return;
+    }
+
     setRunning(true);
     setMessage(null);
     setDiagnostics([]);
@@ -287,9 +291,11 @@ export function ExportAgentDialog({ open, doc, onClose }: ExportAgentDialogProps
         <Stack spacing={2} sx={{ pt: 1 }}>
           <TextField
             select
-            label="Target"
+            required
+            label="Harness"
             value={target}
             onChange={(event) => setTarget(event.target.value as AgentExportTarget)}
+            helperText={target ? undefined : "Choose a harness to export."}
             slotProps={{ htmlInput: { "data-testid": "agent-export-target-input" } }}
           >
             {AGENT_EXPORT_TARGETS.map((item) => (
@@ -313,7 +319,7 @@ export function ExportAgentDialog({ open, doc, onClose }: ExportAgentDialogProps
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose}>Close</Button>
-        <Button variant="contained" onClick={runExport} disabled={running || hasPlaceholder} data-testid="agent-export-run">
+        <Button variant="contained" onClick={runExport} disabled={!target || running || hasPlaceholder} data-testid="agent-export-run">
           {running ? "Exporting…" : "Export ZIP"}
         </Button>
       </DialogActions>

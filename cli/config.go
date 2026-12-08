@@ -56,6 +56,7 @@ type configFile struct {
 	Skills     []entryBlock    `hcl:"agent_skill,block"`
 	Agents     []entryBlock    `hcl:"agent,block"`
 	MCPServers []mcpBlock      `hcl:"mcp_server,block"`
+	Hooks      []hookBlock     `hcl:"hook,block"`
 }
 
 type opendepotBlock struct {
@@ -81,6 +82,12 @@ type mcpBlock struct {
 	Destinations []string `hcl:"destinations"`
 }
 
+// hookBlock is an opendepot.hcl hook block. Its label is the harness that reads the hook, and it takes no scope.
+type hookBlock struct {
+	Harness  string `hcl:"harness,label"`
+	Assembly string `hcl:"assembly"`
+}
+
 // entry is a validated opendepot.hcl agent_skill, agent, or mcp_server block.
 type entry struct {
 	kind       entryKind
@@ -100,6 +107,14 @@ type project struct {
 	registry   string
 	entries    []entry
 	mcpServers []entry
+	hooks      []hookEntry
+}
+
+// hookEntry is a validated opendepot.hcl hook block. The assembly is a project-relative path to the assembly.json
+// that the harness hook reads.
+type hookEntry struct {
+	harness  string
+	assembly string
 }
 
 func loadConfig(path string) (*project, error) {
@@ -205,7 +220,45 @@ func loadConfig(path string) (*project, error) {
 		}
 	}
 
+	seenHooks := map[string]bool{}
+	for _, b := range cfg.Hooks {
+		h, err := newHookEntry(filepath.Dir(path), b)
+		if err != nil {
+			return nil, fmt.Errorf("%s hook %q: %w", path, b.Harness, err)
+		}
+
+		if seenHooks[h.harness] {
+			return nil, fmt.Errorf("%s: duplicate hook %q", path, b.Harness)
+		}
+
+		seenHooks[h.harness] = true
+		proj.hooks = append(proj.hooks, h)
+	}
+
 	return proj, nil
+}
+
+// newHookEntry validates a hook block. The label must name a harness with a hook, and the assembly must be a
+// relative path inside the project whose components are not symlinks.
+func newHookEntry(dir string, b hookBlock) (hookEntry, error) {
+	if b.Harness == targetAgentsMD {
+		return hookEntry{}, fmt.Errorf("agents-md has no hook")
+	}
+
+	if !hookHarnesses[b.Harness] {
+		return hookEntry{}, fmt.Errorf("unknown hook harness %q; must be copilot, claude, codex, grok, or antigravity", b.Harness)
+	}
+
+	clean := filepath.Clean(b.Assembly)
+	if filepath.IsAbs(b.Assembly) || clean == "." || !filepath.IsLocal(clean) {
+		return hookEntry{}, fmt.Errorf("assembly %q must be a relative path inside the project", b.Assembly)
+	}
+
+	if err := (&app{dir: dir}).ensureNoSymlinks(clean); err != nil {
+		return hookEntry{}, fmt.Errorf("assembly %q: %w", b.Assembly, err)
+	}
+
+	return hookEntry{harness: b.Harness, assembly: clean}, nil
 }
 
 // loadOptionalProject returns the project at path, or nil when no opendepot.hcl exists.
@@ -287,6 +340,18 @@ const (
 // targetGrok is the Grok Build harness. It has project paths only.
 const targetGrok = "grok"
 
+// targetAntigravity is the Antigravity CLI harness, which reads hooks from the agy project layout.
+const targetAntigravity = "antigravity"
+
+// hookHarnesses are the harness labels a hook block may name.
+var hookHarnesses = map[string]bool{
+	targetCopilot:     true,
+	targetClaude:      true,
+	targetCodex:       true,
+	targetGrok:        true,
+	targetAntigravity: true,
+}
+
 // projectCopilotDir is the project folder that holds Copilot skills and agents.
 const projectCopilotDir = ".github"
 
@@ -365,10 +430,6 @@ func newMCPEntry(b mcpBlock, host string) (entry, error) {
 		return entry{}, err
 	}
 
-	if b.Scope == scopeUser {
-		return entry{}, fmt.Errorf(`mcp_server writes project MCP config files; scope must be "project"`)
-	}
-
 	managed, err := mcpManagedName(src)
 	if err != nil {
 		return entry{}, err
@@ -385,6 +446,12 @@ func newMCPEntry(b mcpBlock, host string) (entry, error) {
 		target, err := validMCPTarget(t)
 		if err != nil {
 			return entry{}, err
+		}
+
+		if b.Scope == scopeUser {
+			if _, ok := mcpUserPaths[target.label]; !ok {
+				return entry{}, fmt.Errorf(`destination %q has no user-level layout; scope = "user" supports only copilot and claude`, t)
+			}
 		}
 
 		if seen[target.label] {
@@ -408,6 +475,7 @@ func newMCPEntry(b mcpBlock, host string) (entry, error) {
 		name:       src.name,
 		source:     host + "/" + b.Name,
 		constraint: b.Version,
+		scope:      b.Scope,
 		managed:    managed,
 		mcpTargets: targets,
 	}, nil
@@ -449,7 +517,21 @@ type installTarget struct {
 // are filtered by entry format once the archive is staged. See agentTargetAccepts.
 func (p *project) installTargets(e entry) ([]installTarget, error) {
 	if e.kind == kindMCP {
-		return e.mcpTargets, nil
+		if e.scope != scopeUser {
+			return e.mcpTargets, nil
+		}
+
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, fmt.Errorf("resolve home directory for user scope: %w", err)
+		}
+
+		var targets []installTarget
+		for _, t := range e.mcpTargets {
+			targets = append(targets, installTarget{label: t.label, path: filepath.Join(home, mcpUserPaths[t.label])})
+		}
+
+		return targets, nil
 	}
 
 	if e.path != "" {

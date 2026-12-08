@@ -8,9 +8,16 @@ export type AgentNodeKind = "agent" | "skill" | "mcpServer";
 export type AgentLinkType = "uses" | "calls" | "delegates" | "retry";
 export type AgentDelegateMode = "subagent" | "handoff" | "parallel";
 export type AgentDelegateContext = "task-only" | "summary" | "full-transcript" | "outputs";
-export type AgentExportTarget = "copilot" | "claude" | "agents-md";
+export type AgentExportTarget = "copilot" | "claude" | "codex" | "grok" | "antigravity" | "agents-md";
 
-export const AGENT_EXPORT_TARGETS: readonly AgentExportTarget[] = ["copilot", "claude", "agents-md"];
+export const AGENT_EXPORT_TARGETS: readonly AgentExportTarget[] = [
+  "copilot",
+  "claude",
+  "codex",
+  "grok",
+  "antigravity",
+  "agents-md",
+];
 export const AGENT_DELEGATE_MODES: readonly AgentDelegateMode[] = ["subagent", "handoff", "parallel"];
 export const AGENT_DELEGATE_CONTEXTS: readonly AgentDelegateContext[] = [
   "task-only",

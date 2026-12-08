@@ -197,6 +197,10 @@ test.describe("agent assembly", () => {
     const dialog = page.getByTestId("agent-export-dialog");
     await expect(dialog).toBeVisible();
 
+    await dialog.getByRole("combobox", { name: "Harness" }).click();
+    await page.getByRole("option", { name: "copilot", exact: true }).click();
+    await expect(dialog.getByRole("combobox", { name: "Harness" })).toHaveText("copilot");
+
     const downloadPromise = page.waitForEvent("download");
     await dialog.getByTestId("agent-export-run").click();
     const download = await downloadPromise;

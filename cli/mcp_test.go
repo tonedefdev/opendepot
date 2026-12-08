@@ -42,6 +42,13 @@ const archivedToolBlock = `mcp_server "acme/tool" {
 }
 `
 
+const userMCPBlock = `mcp_server "acme/tool" {
+  version = ">= 1.0.0"
+  scope = "user"
+  destinations = ["copilot", "claude"]
+}
+`
+
 // seedUnmanagedConfigs writes client configs that hold an entry opendepot does not manage.
 func seedUnmanagedConfigs(t *testing.T, dir string) {
 	t.Helper()
@@ -310,6 +317,127 @@ func TestMCPRemovingBlockDropsManagedEntries(t *testing.T) {
 
 	if len(lock.MCPServers) != 0 {
 		t.Fatalf("lock still records mcp servers: %+v", lock.MCPServers)
+	}
+}
+
+func TestMCPUserScopeWritesHomeConfigsIdempotently(t *testing.T) {
+	isolateHome(t)
+	home := os.Getenv("HOME")
+	reg := newFakeRegistry(t)
+	publishMCP(t, reg, "1.0.0", testMCPDescriptor)
+
+	copilotPath := filepath.Join(home, ".copilot", "mcp-config.json")
+	claudePath := filepath.Join(home, ".claude.json")
+	if err := os.MkdirAll(filepath.Dir(copilotPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(copilotPath, []byte(`{"mcpServers":{"other":{"command":"uvx"}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(claudePath, []byte(`{"numStartups":3,"mcpServers":{"other":{"command":"uvx"}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	dir := t.TempDir()
+	writeMCPProject(t, dir, reg.host, userMCPBlock)
+	ctx := context.Background()
+	if err := testApp(reg, dir).applyProject(ctx, applyOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	copilot := readFile(t, copilotPath)
+	claude := readFile(t, claudePath)
+	for _, body := range []string{copilot, claude} {
+		for _, want := range []string{`"other"`, `"opendepot-acme-tool"`} {
+			if !strings.Contains(body, want) {
+				t.Fatalf("user config missing %q:\n%s", want, body)
+			}
+		}
+	}
+
+	if !strings.Contains(claude, `"numStartups"`) {
+		t.Fatalf("claude user config lost an unmanaged top-level key:\n%s", claude)
+	}
+
+	if _, err := os.Stat(filepath.Join(dir, ".vscode", "mcp.json")); !os.IsNotExist(err) {
+		t.Fatalf("user scope wrote a project copilot config: %v", err)
+	}
+
+	if err := testApp(reg, dir).applyProject(ctx, applyOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	if readFile(t, copilotPath) != copilot || readFile(t, claudePath) != claude {
+		t.Fatal("re-apply changed the user-level configs")
+	}
+
+	lock, err := loadLock(filepath.Join(dir, lockFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	le := lock.MCPServers[0]
+	for label, path := range map[string]string{targetCopilot: copilotPath, targetClaude: claudePath} {
+		in, ok := lockedTarget(le, label)
+		if !ok || in.Path != path {
+			t.Fatalf("lock %s target = %+v, want path %q", label, in, path)
+		}
+	}
+
+	if err := testApp(reg, dir).verifyProject(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMCPApplyRefusesSymlinkedProjectConfig(t *testing.T) {
+	reg := newFakeRegistry(t)
+	publishMCP(t, reg, "1.0.0", testMCPDescriptor)
+
+	dir := t.TempDir()
+	writeMCPProject(t, dir, reg.host, archivedToolBlock)
+	outside := filepath.Join(t.TempDir(), "mcp.json")
+	if err := os.WriteFile(outside, []byte("outside\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Symlink(outside, filepath.Join(dir, ".mcp.json")); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+
+	if err := testApp(reg, dir).applyProject(context.Background(), applyOptions{}); err == nil {
+		t.Fatal("apply succeeded through a symlinked MCP config, want error")
+	}
+
+	if got := readFile(t, outside); got != "outside\n" {
+		t.Fatalf("MCP config was written through the symlink: %q", got)
+	}
+}
+
+func TestMCPApplyRefusesSymlinkedUserConfig(t *testing.T) {
+	isolateHome(t)
+	home := os.Getenv("HOME")
+	reg := newFakeRegistry(t)
+	publishMCP(t, reg, "1.0.0", testMCPDescriptor)
+
+	dir := t.TempDir()
+	writeMCPProject(t, dir, reg.host, userMCPBlock)
+	outside := filepath.Join(t.TempDir(), "claude.json")
+	if err := os.WriteFile(outside, []byte("outside\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Symlink(outside, filepath.Join(home, ".claude.json")); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+
+	if err := testApp(reg, dir).applyProject(context.Background(), applyOptions{}); err == nil {
+		t.Fatal("apply succeeded through a symlinked user MCP config, want error")
+	}
+
+	if got := readFile(t, outside); got != "outside\n" {
+		t.Fatalf("user MCP config was written through the symlink: %q", got)
 	}
 }
 
