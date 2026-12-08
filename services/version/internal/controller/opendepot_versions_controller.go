@@ -491,6 +491,19 @@ func (r *VersionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		archiveChecksum = checksum
 		providerTmpPath = tmpPath
 
+		if versionImmutable(version) &&
+			version.Status.Checksum != nil &&
+			archiveChecksum != nil &&
+			*version.Status.Checksum != *archiveChecksum {
+
+			statusMsg := fmt.Errorf("version is marked immutable: archive checksum doesn't match existing checksum: got '%s'", *archiveChecksum)
+			if err := r.persistSyncStatus(ctx, req, false, statusMsg.Error()); err != nil {
+				r.Log.Error(err, "Failed to persist sync status", "version", version.Name)
+			}
+
+			return ctrl.Result{}, statusMsg
+		}
+
 		// Extract the reduced provider schema once per provider version. Failures are
 		// non-fatal: modules that depend on this provider simply fall back to best-effort
 		// output type inference. The outcome is still recorded in ProviderSchemaStatus so
@@ -585,7 +598,8 @@ func (r *VersionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		r.Log.V(5).Info("initial storage put complete", "version", version.Name)
 	}
 
-	if !soi.FileExists || (soi.ObjectChecksum != nil && version.Status.Checksum != nil && *soi.ObjectChecksum != *version.Status.Checksum) {
+	if !soi.FileExists || (soi.ObjectChecksum != nil && version.Status.Checksum != nil && *soi.ObjectChecksum != *version.Status.Checksum) ||
+		(providerFile != nil && soi.ObjectChecksum != nil && archiveChecksum != nil && *soi.ObjectChecksum != *archiveChecksum) {
 		if !hasArtifact {
 			version.Status.Synced = false
 			version.Status.SyncStatus = "Artifact missing in storage and no bytes available to reconcile"
@@ -1416,6 +1430,10 @@ func versionImmutable(version *opendepotv1alpha1.Version) bool {
 
 	if version.Spec.AgentSourceRef != nil && version.Spec.AgentSourceRef.Immutable != nil {
 		return *version.Spec.AgentSourceRef.Immutable
+	}
+
+	if version.Spec.ProviderConfigRef != nil && version.Spec.ProviderConfigRef.Immutable != nil {
+		return *version.Spec.ProviderConfigRef.Immutable
 	}
 
 	return false

@@ -641,5 +641,65 @@ var _ = Describe("Depot Controller", func() {
 				_ = k8sClient.Delete(ctx, provider)
 			})
 		})
+
+		It("inherits global.providerConfig immutable when unset on a providerConfigs entry and preserves an explicit false override", func() {
+			inheritName := "inherit-immutable-provider"
+			overrideName := "override-immutable-provider"
+			providerNamespace := "hashicorp"
+			listProviderVersions = func(_ context.Context, _, _, _ string) ([]string, error) {
+				return []string{"3.2.4"}, nil
+			}
+			DeferCleanup(func() {
+				listProviderVersions = registry.ListProviderVersions
+			})
+
+			globalDirectoryPath := GinkgoT().TempDir()
+			immutable := true
+			overrideImmutable := false
+			current := &opendepotv1alpha1.Depot{}
+			Expect(k8sClient.Get(ctx, typeNamespacedName, current)).To(Succeed())
+			current.Spec.GlobalConfig = &opendepotv1alpha1.GlobalConfig{
+				GithubClientConfig: &opendepotv1alpha1.GithubClientConfig{UseAuthenticatedClient: false},
+				ProviderConfig: &opendepotv1alpha1.ProviderDefaults{
+					Immutable: &immutable,
+				},
+				StorageConfig: &opendepotv1alpha1.StorageConfig{FileSystem: &opendepotv1alpha1.FileSystemConfig{DirectoryPath: &globalDirectoryPath}},
+			}
+			current.Spec.ProviderConfigs = []opendepotv1alpha1.ProviderConfig{
+				{
+					Name:               &inheritName,
+					Namespace:          &providerNamespace,
+					VersionConstraints: ">= 1.0.0",
+				},
+				{
+					Name:               &overrideName,
+					Namespace:          &providerNamespace,
+					VersionConstraints: ">= 1.0.0",
+					Immutable:          &overrideImmutable,
+				},
+			}
+			Expect(k8sClient.Update(ctx, current)).To(Succeed())
+
+			controllerReconciler := &DepotReconciler{
+				Client: k8sClient,
+				Scheme: k8sClient.Scheme(),
+			}
+			_, err := controllerReconciler.Reconcile(ctx, reconcile.Request{NamespacedName: typeNamespacedName})
+			Expect(err).NotTo(HaveOccurred())
+
+			inherit := &opendepotv1alpha1.Provider{}
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: inheritName, Namespace: "default"}, inherit)).To(Succeed())
+			DeferCleanup(func() {
+				_ = k8sClient.Delete(ctx, inherit)
+			})
+			Expect(inherit.Spec.ProviderConfig.Immutable).To(Equal(&immutable))
+
+			override := &opendepotv1alpha1.Provider{}
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: overrideName, Namespace: "default"}, override)).To(Succeed())
+			DeferCleanup(func() {
+				_ = k8sClient.Delete(ctx, override)
+			})
+			Expect(override.Spec.ProviderConfig.Immutable).To(Equal(&overrideImmutable))
+		})
 	})
 })

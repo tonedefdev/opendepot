@@ -1158,3 +1158,121 @@ spec:
 		}, 60*time.Second, 3*time.Second).Should(Succeed())
 	})
 })
+
+var _ = Describe("Provider Immutability", Ordered, func() {
+	const (
+		immNamespace    = "opendepot-system"
+		immProviderName = "null-immutable"
+		immStoragePath  = "/data/modules"
+		immVersion      = "3.2.2"
+		immVersionName  = "null-immutable-3-2-2-linux-amd64"
+		// A base64-encoded 32-byte value that cannot match the real archive SHA-256.
+		immTamperedChecksum = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	)
+
+	BeforeAll(func() {
+		By("applying the null-immutable Provider CR with providerConfig.immutable: true")
+		providerYAML := fmt.Sprintf(`
+apiVersion: opendepot.defdev.io/v1alpha1
+kind: Provider
+metadata:
+  name: "%s"
+  namespace: %s
+spec:
+  providerConfig:
+    name: "%s"
+    operatingSystems:
+      - linux
+    architectures:
+      - amd64
+    immutable: true
+    storageConfig:
+      fileSystem:
+        directoryPath: %s
+  versions:
+    - version: "%s"
+`, immProviderName, immNamespace, immProviderName, immStoragePath, immVersion)
+
+		providerFile := filepath.Join(GinkgoT().TempDir(), "immutable-provider.yaml")
+		Expect(os.WriteFile(providerFile, []byte(providerYAML), 0600)).To(Succeed())
+		cmd := exec.Command("kubectl", "apply", "-f", providerFile)
+		_, err := utils.Run(cmd)
+		Expect(err).NotTo(HaveOccurred(), "Failed to apply immutable Provider CR")
+	})
+
+	AfterAll(func() {
+		cmd := exec.Command("kubectl", "delete", "provider", immProviderName,
+			"-n", immNamespace, "--ignore-not-found",
+		)
+		_, _ = utils.Run(cmd)
+	})
+
+	It("should sync the immutable provider Version", func() {
+		By("waiting for the Version CR to report synced with a checksum")
+		Eventually(func(g Gomega) {
+			cmd := exec.Command("kubectl", "get", "version", immVersionName,
+				"-n", immNamespace,
+				"-o", `jsonpath={.status.synced},{.status.checksum}`,
+			)
+			output, err := utils.Run(cmd)
+			g.Expect(err).NotTo(HaveOccurred())
+			parts := strings.SplitN(output, ",", 2)
+			g.Expect(parts).To(HaveLen(2))
+			g.Expect(parts[0]).To(Equal("true"), "Version not synced yet: %s", output)
+			g.Expect(parts[1]).NotTo(BeEmpty(), "status.checksum not yet set: %s", output)
+		}, 10*time.Minute, 5*time.Second).Should(Succeed())
+	})
+
+	It("should propagate immutable to the Version providerConfigRef", func() {
+		cmd := exec.Command("kubectl", "get", "version", immVersionName,
+			"-n", immNamespace,
+			"-o", `jsonpath={.spec.providerConfigRef.immutable}`,
+		)
+		output, err := utils.Run(cmd)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(output).To(Equal("true"))
+	})
+
+	It("should reject a forced re-sync whose archive checksum does not match the recorded checksum", func() {
+		By("tampering with the recorded status checksum and keeping synced true")
+		statusPatch := fmt.Sprintf(`{"status":{"checksum":"%s","synced":true,"syncStatus":"Successfully synced provider"}}`,
+			immTamperedChecksum)
+		cmd := exec.Command("kubectl", "patch", "version", immVersionName,
+			"-n", immNamespace,
+			"--subresource=status", "--type=merge",
+			"-p", statusPatch,
+		)
+		_, err := utils.Run(cmd)
+		Expect(err).NotTo(HaveOccurred(), "Failed to patch Version status checksum")
+
+		By("requesting a forced re-sync")
+		cmd = exec.Command("kubectl", "patch", "version", immVersionName,
+			"-n", immNamespace,
+			"--type=merge",
+			"-p", `{"spec":{"forceSync":true}}`,
+		)
+		_, err = utils.Run(cmd)
+		Expect(err).NotTo(HaveOccurred(), "Failed to set forceSync on Version")
+
+		By("waiting for the controller to reject the immutable re-sync")
+		Eventually(func(g Gomega) {
+			cmd := exec.Command("kubectl", "get", "version", immVersionName,
+				"-n", immNamespace,
+				"-o", `jsonpath={.status.synced},{.status.syncStatus}`,
+			)
+			output, err := utils.Run(cmd)
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(output).To(ContainSubstring("false,"))
+			g.Expect(output).To(ContainSubstring("version is marked immutable"))
+		}, 5*time.Minute, 5*time.Second).Should(Succeed())
+
+		By("verifying the recorded checksum was not overwritten")
+		cmd = exec.Command("kubectl", "get", "version", immVersionName,
+			"-n", immNamespace,
+			"-o", `jsonpath={.status.checksum}`,
+		)
+		output, err := utils.Run(cmd)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(output).To(Equal(immTamperedChecksum))
+	})
+})
