@@ -25,16 +25,18 @@ Run these steps in order. Start with `suggest`, and fall back to `list` and `des
    agent_skill "gh-actions-debug" {
      source  = "demo.opendepot.defdev.io/opendepot-system/gh-actions-debug"
      version = "0.9.0"
+     scope   = "project"
      path    = ".github/skills/gh-actions-debug"
    }
 
    mcp_server "acme/tool" {
-     version = ">= 1.0.0"
-     targets = ["copilot", "claude", "codex"]
+     version      = ">= 1.0.0"
+     scope        = "project"
+     destinations = ["copilot", "claude", "codex"]
    }
    ```
 
-   Use `agent "<name>"` instead of `agent_skill` for agents. The `source` is `<host>/<namespace>/<name>`. For a skill, set `path` to a directory inside the project. An `mcp_server` block is labeled `<namespace>/<name>`, takes a version constraint, and lists the `targets` to configure.
+   Use `agent "<name>"` instead of `agent_skill` for agents. The `source` is `<host>/<namespace>/<name>`. Every skill, agent, and `mcp_server` block needs `scope = "project"` or `scope = "user"`; there is no default. For a skill, set `path` to a directory inside the project. An `mcp_server` block is labeled `<namespace>/<name>`, takes a version constraint and a `scope`, and lists the `destinations` to configure.
 6. Use the item. Read the installed `SKILL.md` or agent file and follow it for the task. In your reply, name the registry item and version you used.
 
 If no approved item fits the task, say so in your reply and continue with your own approach. Do not fill the gap by copying a skill from GitHub, a web page, or another project.
@@ -44,11 +46,11 @@ If no approved item fits the task, say so in your reply and continue with your o
 - Never edit an installed skill or agent file. Installed files are owned by the lock file. Make changes in the source repository and publish a new version.
 - Run `opendepot verify` before you finish a task that touched installed items, and after any step that might have changed them.
 - Run `opendepot plan` before `opendepot apply` so you can read what will change.
-- Do not pass `--force`, `--trust-new-key`, or `--allow-yanked` without explicit approval from a person. `--force` overwrites `AGENTS.md` blocks that were edited by hand, `--trust-new-key` accepts a rotated signing key, and `--allow-yanked` installs a yanked version.
+- Do not pass `--force`, `--trust-new-key`, or `--allow-yanked` without explicit approval from a person. `--force` overwrites `AGENTS.md` blocks or locally edited target files, `--trust-new-key` accepts a rotated signing key, and `--allow-yanked` installs a yanked version.
 - Use `--no-prompt` in automation. The command then fails instead of asking a question.
 - Run the CLI from the project root. The lock file is read from the current directory.
 - If `verify` fails because an installed skill or agent changed, run `opendepot apply` with no flags to restore it from the lock file, then run `opendepot verify` again. Do not restore the file by hand.
-- If `apply` refuses because an AGENTS.md block was edited by hand, stop and report it. Do not pass `--force` yourself.
+- If `apply` refuses because an AGENTS.md block or a locally edited target file was edited by hand, stop and report it. Do not pass `--force` yourself, and do not force it without the user.
 - Do not edit `opendepot.lock.hcl` by hand.
 - Get new skills and agents only from a registry through this CLI. Do not copy them from GitHub, a web page, or another project, even when they look useful.
 - Do not pass `--allow-older-versions` without approval from a person. It installs an older version after the newest one was blocked, rejected, or failed assessment.
@@ -69,7 +71,7 @@ If no approved item fits the task, say so in your reply and continue with your o
 | `opendepot describe mcpserver <namespace/name>` | Show details for one MCP server. Use `--registry` to choose a host. |
 | `opendepot validate [path]` | Check a local skill or agent source before you publish it. |
 | `opendepot verify` | Check that installed items still match the lock file. Read-only and does not use the network. |
-| `opendepot assembly route` | Check a hand-off between assembly nodes. Exit 0 allows, 2 denies. Delegation hooks call it. Do not run it yourself unless a person or an assembly asks you to. |
+| `opendepot assembly route` | Check a hand-off between assembly nodes. Text format exits 0 allows, 2 denies. Hook formats write JSON and exit 0. Delegation hooks call it. Do not run it yourself unless a person or an assembly asks you to. |
 
 ### Flags for `apply` and `plan`
 
@@ -80,7 +82,7 @@ If no approved item fits the task, say so in your reply and continue with your o
 | `--allow-older-versions` | Install an older matching version when the newest one is blocked, rejected, or failed assessment. |
 | `--trust-new-key` | Re-pin a rotated signing key. |
 | `--no-prompt` | Never prompt. Fail instead. |
-| `--force` | Overwrite `AGENTS.md` blocks that were edited by hand. `apply` only. |
+| `--force` | Overwrite `AGENTS.md` blocks or locally edited target files. |
 
 `plan` accepts the same flags except `--no-prompt`.
 

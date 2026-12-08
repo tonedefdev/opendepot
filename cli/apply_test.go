@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1075,23 +1076,25 @@ func TestApplyKeepsUnparseableHookFile(t *testing.T) {
 }
 
 func TestApplyRejectsHookWithoutWriter(t *testing.T) {
-	for _, harness := range []string{"antigravity"} {
-		t.Run(harness, func(t *testing.T) {
-			isolateHome(t)
-			reg := newFakeRegistry(t)
-			publishStandard(t, reg)
-			dir := t.TempDir()
-			writeHookProject(t, dir, reg.host, `"`+harness+`"`, "\nhook \""+harness+"\" {\n  assembly = \"assembly.json\"\n}\n")
-			writeHookAssembly(t, dir)
+	writers := maps.Clone(hookWriters)
+	delete(writers, "antigravity")
+	saved := hookWriters
+	hookWriters = writers
+	t.Cleanup(func() { hookWriters = saved })
 
-			err := testApp(reg, dir).applyProject(context.Background(), applyOptions{})
-			if err == nil || !strings.Contains(err.Error(), harness) {
-				t.Fatalf("apply error = %v, want one naming %s", err, harness)
-			}
+	isolateHome(t)
+	reg := newFakeRegistry(t)
+	publishStandard(t, reg)
+	dir := t.TempDir()
+	writeHookProject(t, dir, reg.host, `"antigravity"`, "\nhook \"antigravity\" {\n  assembly = \"assembly.json\"\n}\n")
+	writeHookAssembly(t, dir)
 
-			assertNoWrites(t, dir)
-		})
+	err := testApp(reg, dir).applyProject(context.Background(), applyOptions{})
+	if err == nil || !strings.Contains(err.Error(), "antigravity") {
+		t.Fatalf("apply error = %v, want one naming antigravity", err)
 	}
+
+	assertNoWrites(t, dir)
 }
 
 func TestApplyRejectsHookWithoutInstall(t *testing.T) {

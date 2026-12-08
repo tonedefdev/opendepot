@@ -49,7 +49,7 @@ The server image bundles the binaries at `/opt/opendepot/cli/`. The image build 
 | `opendepot list skills`, `opendepot list agents`, or `opendepot list mcpservers` | List the skills, agents, or MCP servers on a registry. Read-only. See [List skills and agents](#list-skills-and-agents). |
 | `opendepot describe skill <namespace/name>`, `opendepot describe agent <namespace/name>`, or `opendepot describe mcpserver <namespace/name>` | Show every detail for one resource. `--json` prints them as JSON. |
 | `opendepot suggest <task>` | Rank the skills, agents, or MCP servers on a registry for a task. Requires Jev suggest on the registry. See [Suggest](#suggest). |
-| `opendepot assembly route` | Check one hand-off between Agent Assembly nodes. Used as a hook. Exits `0` to allow, `2` to deny, and `1` on error. See [Assembly route](#assembly-route). |
+| `opendepot assembly route` | Check one hand-off between Agent Assembly nodes. Used as a hook. Text format exits `0` to allow, `2` to deny, and `1` on error. JSON hook formats exit `0` and write the decision to standard output. See [Assembly route](#assembly-route). |
 
 Command failures are written to standard error in a distinct error section, with the source when available and the underlying details. Jev assessment output includes an `Error` row; `none reported` means the assessment did not report an error.
 
@@ -64,11 +64,11 @@ Flags apply to `opendepot apply` unless noted. `opendepot plan` accepts `--upgra
 | `--allow-older-versions` | Install an older matching version when a newer one is blocked, rejected, or failed assessment. See [Allow older versions](#allow-older-versions). |
 | `--trust-new-key` | Re-pin a rotated signing key. Without this flag, a changed signing key fails the install. |
 | `--no-prompt` | Never prompt. Fail instead of asking for confirmation. Use this in CI. |
-| `--force` | Overwrite AGENTS.md blocks that were edited by hand. |
+| `--force` | Overwrite `AGENTS.md` blocks or locally edited target files. |
 
 ## opendepot.hcl
 
-`opendepot.hcl` declares the skills, agents, and MCP servers a project uses. It has one optional `opendepot` block and any number of `agent_skill`, `agent`, and `mcp_server` blocks.
+`opendepot.hcl` declares the skills, agents, and MCP servers a project uses, and the hooks that check Agent Assembly hand-offs. It has one optional `opendepot` block and any number of `agent_skill`, `agent`, `mcp_server`, and `hook` blocks.
 
 ```hcl
 opendepot {
@@ -79,11 +79,13 @@ opendepot {
 agent_skill "release-notes" {
   source  = "registry.example.com/my-org/release-notes"
   version = "~> 1.2"
+  scope   = "project"
 }
 
 agent "code-reviewer" {
   source      = "registry.example.com/my-org/code-reviewer"
   version     = ">= 2.1.0, < 3.0.0"
+  scope       = "project"
   signing_key = "3E9A1F0C2B7D4E5A6F8091A2B3C4D5E6F7A8B9C0"
   path        = "tools/agents/code-reviewer.md"
 }
@@ -93,16 +95,17 @@ agent "code-reviewer" {
 |-------|----------|---------|
 | `source` | Yes | The registry address of the skill or agent. |
 | `version` | Yes | A version constraint. |
+| `scope` | Yes | `project` writes inside the project. `user` writes into your home directory. There is no default. See [Install targets](#install-targets). |
 | `signing_key` | No | Pins the expected GPG signing key fingerprint. A mismatch fails the install and never prompts. |
 | `path` | No | Installs to this path instead of the default targets. A custom path replaces `targets` for that entry. |
-| `targets` | In the `opendepot` block | The install targets for entries that do not set `path`. |
+| `targets` | In the `opendepot` block | The install targets for entries that do not set `path`. Valid values are `copilot`, `claude`, `codex`, `grok`, `antigravity`, and `agents-md`. |
 | `registry` | No, in the `opendepot` block | The registry host that `opendepot list` queries, such as `registry.example.com`. Use a bare host, not a URL. `apply` and `plan` ignore it. |
 
 Each block label is the local name of the entry. Names must be unique within the file. An entry needs at least one install target, from `targets` or from `path`.
 
 ### MCP servers
 
-An `mcp_server` block installs a Model Context Protocol server into the project's MCP client config files. The block label is `namespace/name`. The registry host comes from the `registry` attribute in the `opendepot` block.
+An `mcp_server` block installs a Model Context Protocol server into the MCP client config files that you name in `destinations`. The block label is `namespace/name`. The registry host comes from the `registry` attribute in the `opendepot` block.
 
 ```hcl
 opendepot {
@@ -111,42 +114,52 @@ opendepot {
 }
 
 mcp_server "platform/filesystem" {
-  version = "~> 1.2"
-  targets = ["copilot", "claude", "codex"]
+  version      = "~> 1.2"
+  scope        = "project"
+  destinations = ["copilot", "claude", "codex"]
 }
 ```
 
 | Field | Required | Purpose |
 |-------|----------|---------|
 | `version` | Yes | A version constraint. |
-| `targets` | Yes | Where to write the server entry. See the table below. |
+| `scope` | Yes | `project` writes the project files below. `user` writes the home-directory files for `copilot`, `claude`, and `grok` only. |
+| `destinations` | Yes | Where to write the server entry. See the table below. |
 
-| Target | File |
-|--------|------|
-| `copilot` | `.vscode/mcp.json` |
-| `claude` | `.mcp.json` |
-| `codex` | `.codex/config.toml` |
-| A relative `.json` or `.toml` path | That file in the project |
+| Destination | Project file (`scope = "project"`) | User file (`scope = "user"`) |
+|-------------|------------------------------------|------------------------------|
+| `copilot` | `.vscode/mcp.json` | `~/.copilot/mcp-config.json` |
+| `claude` | `.mcp.json` | `~/.claude.json` |
+| `codex` | `.codex/config.toml` | Not supported |
+| `grok` | `.grok/config.toml` | `~/.grok/config.toml` |
+| `antigravity` | `.agents/mcp_config.json` | Not supported |
+| A relative `.json` or `.toml` path | That file in the project | Not supported |
 
-The CLI merges each server into the config file under the key `opendepot-<namespace>-<name>`. Other entries in the file stay in place. The named targets are project-level files, so commit them with the repository.
+The CLI merges each server into the config file under the key `opendepot-<namespace>-<name>`. Other entries in the file stay in place. A user-level entry writes to a file in your home directory, so the server is configured for every project on the machine. See the security note in [MCP Servers](../guides/mcp-servers.md#install-with-the-cli).
 
 ### Install targets
 
-The `copilot` and `claude` targets install into folders in your home directory, so they are shared by every project on the machine:
+Each entry's `scope` decides where its files go. `scope = "project"` writes inside the project. `scope = "user"` writes into your home directory, so every project on the machine shares the files. `copilot`, `claude`, `codex`, and `grok` have a user-level layout. `antigravity` is project-only, so a user-scope entry for it is an error. The `agents-md` target is project-only, and it is skipped with a notice at user scope. Hooks are project-only at every scope (see [Hooks](#hooks)).
 
-| Target | Skill | Agent |
-|--------|-------|-------|
-| `copilot` | `~/.copilot/skills/{name}/` | `~/.copilot/agents/{name}.agent.md` |
-| `claude` | `~/.claude/skills/{name}/` | `~/.claude/agents/{name}.md` |
-| `codex` | `~/.agents/skills/{name}/` | `~/.codex/agents/{name}.toml` |
-| `agents-md` | A block in `AGENTS.md` | A block in `AGENTS.md` |
+| Target | Scope | Skill | Agent |
+|--------|-------|-------|-------|
+| `copilot` | `project` | `.github/skills/{name}/` | `.github/agents/{name}.agent.md` |
+| `copilot` | `user` | `~/.copilot/skills/{name}/` | `~/.copilot/agents/{name}.agent.md` |
+| `claude` | `project` | `.claude/skills/{name}/` | `.claude/agents/{name}.md` |
+| `claude` | `user` | `~/.claude/skills/{name}/` | `~/.claude/agents/{name}.md` |
+| `codex` | `project` | `.agents/skills/{name}/` | `.codex/agents/{name}.toml` |
+| `codex` | `user` | `~/.agents/skills/{name}/` | `~/.codex/agents/{name}.toml` |
+| `grok` | `project` | `.grok/skills/{name}/` | `.grok/agents/{name}.md` |
+| `grok` | `user` | `~/.grok/skills/{name}/` | `~/.grok/agents/{name}.md` |
+| `antigravity` | `project` | `.agents/skills/{name}/` | `.agents/agents/{name}.md` |
+| `agents-md` | `project` | A block in `AGENTS.md` | A block in `AGENTS.md` |
 
 Agent files are copied as published. Claude agents use the `.md` format, and Copilot agents keep the `.agent.md` suffix.
 
 Each agent format installs only to the targets that read it:
 
 - A Codex TOML agent (`{name}.toml`) installs only to `codex`, or to a custom `path`. It is never written to `AGENTS.md`, because that target would store the raw TOML in Markdown.
-- A Markdown agent (`{name}.agent.md` or `{name}.md`) installs to `copilot`, `claude`, and `agents-md`. It never installs to `codex`.
+- A Markdown agent (`{name}.agent.md` or `{name}.md`) installs to `copilot`, `claude`, `grok`, `antigravity`, and `agents-md`. It never installs to `codex`.
 
 If an agent has no target that accepts its format, the install fails before anything is written. Add `codex` to `targets` for a TOML agent, or add `copilot` or `claude` for a Markdown agent.
 
@@ -160,7 +173,56 @@ The `agents-md` target writes each entry into `AGENTS.md` between markers:
 <!-- opendepot:end release-notes -->
 ```
 
+The `agents-md` target writes each entry into `AGENTS.md` between markers:
+
+```markdown
+<!-- opendepot:begin release-notes -->
+...installed content...
+<!-- opendepot:end release-notes -->
+```
+
 The CLI refuses to overwrite a block that was edited by hand unless you pass `--force`.
+
+### Hooks
+
+A `hook` block makes a harness call `opendepot assembly route` before each subagent hand-off in an Agent Assembly. The label is the harness. Valid labels are `copilot`, `claude`, `codex`, `grok`, and `antigravity`. `agents-md` has no hook, and any other label is an error.
+
+```hcl
+hook "grok" {
+  assembly = "assembly.json"
+}
+```
+
+| Attribute | Required | Purpose |
+|-----------|----------|---------|
+| `assembly` | Yes | Project-relative path to the `assembly.json` file. The file must exist, and it must not be a symlink. |
+
+A `hook` block takes no `scope`. Hooks are project-only, and each harness has one fixed project hook file.
+
+- The same harness must also have an `agent` or `agent_skill` installed to it. Otherwise `apply` fails and names the harness.
+- Each `hook` block writes one handler command for each gated tool, not one per `delegates` or `retry` link. The command runs `opendepot assembly route` with the assembly `--digest`, and it reads the caller and the target from the hook payload on stdin. If `assembly.json` changes, these handlers deny hand-offs with `digest_mismatch` until you run `apply` again.
+- `apply` replaces the handlers that it wrote (commands that start with `opendepot assembly route`) on each run. Other hook entries stay as they are. A hook file that does not parse is an error, and `apply` does not overwrite it.
+- OpenDepot never writes a harness trust store.
+
+| Harness | Hook file | Event | Matcher | Route format |
+|---------|-----------|-------|---------|--------------|
+| `copilot` | `.github/hooks/opendepot.json` | `preToolUse` | `task\|skill` | `copilot-hook` |
+| `claude` | `.claude/settings.json` | `PreToolUse` | `Agent\|Task\|Skill` | `claude-hook` |
+| `codex` | `.codex/hooks.json` | `PreToolUse` | `Agent\|Skill\|collaborationspawn_agent` | `claude-hook` |
+| `grok` | `.grok/hooks/opendepot.json` | `PreToolUse` | `spawn_subagent\|read_file` | `grok-hook` |
+| `antigravity` | `.agents/hooks.json` | `PreToolUse` | `invoke_subagent\|read_file` | `antigravity-hook` |
+
+Some harnesses ask you to approve a new project hook before it runs. `apply` prints the step when one applies:
+
+- `codex`: run `/hooks` in Codex to review and trust the new hook.
+- `grok`: run `/hooks-trust` in Grok.
+- `antigravity`: no approval step. A headless run of the Antigravity CLI ran the hook without a trust prompt.
+
+### Agent Assembly export
+
+An Agent Assembly export takes one harness, which you choose on export. The harness is required, and there is no default. The choices are `copilot`, `claude`, `codex`, `grok`, `antigravity`, and `agents-md`.
+
+The exported ZIP holds only that harness's files. The exported `opendepot.hcl` declares only that harness: its install block, its `hook` block, and the `opendepot` block. It does not list more than one harness. The `agents-md` export has no `hook` block, and it skips MCP blocks, with a comment in the HCL that says so.
 
 ## opendepot.lock.hcl
 
@@ -192,7 +254,7 @@ agent_skill "registry.example.com/my-org/release-notes" {
 | `oci_reference` | The pull reference for an `Image` MCP server, including the digest. |
 | `installed` | One block per install target, labeled with the target name. Each records the `path` and the `h1:` `hash` of the installed content. |
 
-Commit this file. Paths for the `copilot` and `claude` targets are absolute home-directory paths, so the lock file is specific to the machine that last ran `apply`. Teammates on other machines get different paths after they run `apply`. Use `path` on an entry when the install must live in the repository.
+Commit this file. Paths for user-scope entries are absolute home-directory paths, so the lock file is specific to the machine that last ran `apply`. Teammates on other machines get different paths after they run `apply`. Use `scope = "project"` and `path` on an entry when the install must live in the repository.
 
 Use `opendepot verify` in CI to confirm that the installed files match the lock file. To run it before each agent tool call, see [Verify with Agent Hooks](../guides/agents-hooks.md).
 
@@ -315,15 +377,20 @@ opendepot assembly route \
 | `--jev` | No | Ask the registry for a live stop-retrying decision. An unreachable registry falls back to the saved decision. |
 | `--registry` | No | Registry host for `--jev`. Defaults to the project registry. |
 | `--summary-file` | No | File with a hand-off summary sent with `--jev`. Only the first 4 KiB is read. |
-| `--format` | No | `text` (default, writes to standard error), `copilot-hook`, or `claude-hook` (JSON on standard output). |
+| `--format` | No | `text` (default, writes to standard error), `copilot-hook`, `claude-hook`, `grok-hook`, or `antigravity-hook`. The hook formats write JSON on standard output: `copilot-hook` writes `{"permissionDecision":"deny",...}`, `claude-hook` writes the same fields nested under `hookSpecificOutput`, and `grok-hook` and `antigravity-hook` write `{"decision":"deny","reason":...}`. |
+| `--digest` | No | Assembly digest recorded at `apply`. A different digest denies with reason `digest_mismatch`. An empty digest skips the check for `text`. The hook formats require a non-empty digest, and they deny when it is empty. |
 
 | Exit code | Meaning |
 |-----------|---------|
-| `0` | Allow. |
-| `2` | Deny. The platform blocks the hand-off. |
+| `0` | Allow. Hook formats also exit `0` when they deny, and the deny is in the JSON on standard output. |
+| `2` | Deny, for the `text` format only. The platform blocks the hand-off. |
 | `1` | Error. The check could not run. |
 
-The hook matchers are `^(task|runSubagent|Agent|Task)$` for Copilot and `Agent|Task` for Claude. See [Assembly line agents](../guides/assembly-line-agents.md) for hook setup.
+The hook formats never exit `2`. The harness reads the deny from standard output and acts on it only when the hook exits `0`.
+
+The hook matchers are `task|skill` for Copilot, `Agent|Task|Skill` for Claude, `Agent|Skill|collaborationspawn_agent` for Codex, where `collaborationspawn_agent` is the delegation tool that Codex calls, with the target at `tool_input.agent_type`, `spawn_subagent|read_file` for Grok, and `invoke_subagent|read_file` for Antigravity, which matches the subagent tool and the file read that loads a skill's SKILL.md. `apply` writes these hooks from the `hook` blocks. Live verification (2026-12-05) confirms delegation for all five harnesses and the skill read for Grok and Antigravity. The Copilot and Claude skill matchers are NOT VERIFIED live. For Codex, the declared worker spawn is not observed in headless `exec`, and no skill read is claimed. See [Hooks](#hooks), and [Assembly line agents](../guides/assembly-line-agents.md) for the assembly side of hook setup.
+
+For Claude and Codex, the caller is the `agent_type` on the hook payload. A payload with neither `agent_id` nor `agent_type` is a root call, and the route judges it from the root's links. A payload with an `agent_id` and no usable `agent_type` is denied. A subagent whose `agent_type` is not a node in the assembly is denied too. A nested delegation is judged from the subagent that makes the call, so a hand-off from `worker` to `helper` needs a `delegates` link from `worker`.
 
 ## Blocked versions
 

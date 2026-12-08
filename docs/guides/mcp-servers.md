@@ -121,22 +121,30 @@ The Version controller checks vendored packages for problems that stop them from
 
 ## Install with the CLI
 
-Add an `mcp_server` block to `opendepot.hcl`. The label is `namespace/name`. Each target writes one client configuration file.
+Add an `mcp_server` block to `opendepot.hcl`. The label is `namespace/name`. Each destination writes one client configuration file. `scope` is required: `project` writes the project files, and `user` writes the home-directory files.
 
 ```hcl
 mcp_server "platform/docs-search" {
-  version = ">= 1.0.0"
-  targets = ["copilot", "claude", "codex"]
+  version      = ">= 1.0.0"
+  scope        = "project"
+  destinations = ["copilot", "claude", "codex"]
 }
 ```
 
-| Target | Config file | Notes |
-|--------|-------------|-------|
-| `copilot` | `.vscode/mcp.json` | VS Code and GitHub Copilot. |
-| `claude` | `.mcp.json` | Claude Code. |
-| `codex` | `.codex/config.toml` | Codex. |
+| Destination | Project config file | User config file (`scope = "user"`) | Notes |
+|-------------|---------------------|-------------------------------------|-------|
+| `copilot` | `.vscode/mcp.json` | `~/.copilot/mcp-config.json` | VS Code and GitHub Copilot. |
+| `claude` | `.mcp.json` | `~/.claude.json` | Claude Code. |
+| `codex` | `.codex/config.toml` | Not supported | Codex. |
+| `grok` | `.grok/config.toml` | `~/.grok/config.toml` | Grok Build. `GROK_HOME` is not read. |
+| `antigravity` | `.agents/mcp_config.json` | Not supported | Antigravity CLI (`agy`). |
+
+With `scope = "user"`, only `copilot`, `claude`, and `grok` are allowed.
+
+> **Security note:** A user-level entry is written to your home directory, so the server runs in every project on the machine that uses that client. Install user-level servers only when you trust the publisher, and review the server's assessment and version first.
 
 Each client entry is named `opendepot-<namespace>-<name>`. Vendored archives are stored under `.opendepot/mcp/<namespace>/<name>/<version>/`.
+
 
 Run the install with the CLI:
 

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -25,23 +26,28 @@ type hookWriter struct {
 	path   string
 	format string
 	notice string
+	// runDir is the directory, relative to the project root, that the harness runs the hook from. An empty runDir
+	// means the project root, and the assembly path is written as given.
+	runDir string
 	merge  func(existing []byte, commands []string) ([]byte, error)
 }
 
 // hookWriters maps each harness that has a verified hook writer to that writer. A hook block for any other harness
 // fails at apply.
 var hookWriters = map[string]hookWriter{
-	targetCopilot: copilotHookWriter,
-	targetClaude:  claudeHookWriter,
-	targetCodex:   codexHookWriter,
-	targetGrok:    grokHookWriter,
+	targetCopilot:     copilotHookWriter,
+	targetClaude:      claudeHookWriter,
+	targetCodex:       codexHookWriter,
+	targetGrok:        grokHookWriter,
+	targetAntigravity: antigravityHookWriter,
 }
 
 // routeCommand returns the assembly route handler command that every gated tool shares. The command names no caller
 // and no target. The route reads both from the harness payload on stdin, and it falls back to the root when the
 // payload has no agent identity. The digest is recorded in the command, so a changed assembly.json denies with
-// digest_mismatch until apply runs again.
-func (a *app) routeCommand(assembly, format string) (string, error) {
+// digest_mismatch until apply runs again. The assembly is read from the project root, and the command names it as the
+// hook sees it from runDir.
+func (a *app) routeCommand(assembly, format, runDir string) (string, error) {
 	if err := a.ensureNoSymlinks(assembly); err != nil {
 		return "", err
 	}
@@ -65,14 +71,34 @@ func (a *app) routeCommand(assembly, format string) (string, error) {
 		return "", fmt.Errorf("assembly %s: %w", assembly, err)
 	}
 
-	for _, v := range []string{assembly, m.Digest, root} {
+	hookAssembly, err := hookAssemblyPath(runDir, assembly)
+	if err != nil {
+		return "", fmt.Errorf("assembly %s: %w", assembly, err)
+	}
+
+	for _, v := range []string{hookAssembly, m.Digest, root} {
 		if !hookArgPattern.MatchString(v) {
 			return "", fmt.Errorf("assembly %s: value %q cannot be used in a hook command", assembly, v)
 		}
 	}
 
 	return fmt.Sprintf("%s --assembly %s --digest %s --root %s --format %s",
-		hookOwnedPrefix, assembly, m.Digest, root, format), nil
+		hookOwnedPrefix, hookAssembly, m.Digest, root, format), nil
+}
+
+// hookAssemblyPath returns the project-relative assembly path as seen from runDir, the directory the harness runs the
+// hook from. An empty runDir or an absolute assembly path is returned unchanged.
+func hookAssemblyPath(runDir, assembly string) (string, error) {
+	if runDir == "" || filepath.IsAbs(assembly) {
+		return assembly, nil
+	}
+
+	rel, err := filepath.Rel(runDir, assembly)
+	if err != nil {
+		return "", err
+	}
+
+	return filepath.ToSlash(rel), nil
 }
 
 // hookRoot returns the entry agent: the single agent with no incoming delegates link. Retry links are back-edges,
