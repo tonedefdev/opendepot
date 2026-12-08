@@ -29,9 +29,7 @@ agent "gh-actions-debug" {
   scope = "project"
 }
 
-hook "claude" {
-  assembly = "assembly.json"
-}
+hook "claude" {}
 `);
   });
 
@@ -52,9 +50,7 @@ agent_skill "ui-demo" {
   scope = "project"
 }
 
-hook "claude" {
-  assembly = "assembly.json"
-}
+hook "claude" {}
 `);
   });
 
@@ -94,7 +90,7 @@ hook "claude" {
 
     expect(snippet).toContain('targets = ["codex"]');
     expect(snippet).not.toContain("claude");
-    expect(snippet.endsWith('\nhook "codex" {\n  assembly = "assembly.json"\n}\n')).toBe(true);
+    expect(snippet.endsWith('\nhook "codex" {}\n')).toBe(true);
   });
 
   it.each(["copilot", "claude", "codex", "grok", "antigravity"] as const)("emits a hook block with no scope for %s", (target) => {
@@ -107,7 +103,7 @@ hook "claude" {
     });
 
     expect(snippet).toContain(`targets = ["${target}"]`);
-    expect(snippet.endsWith(`\nhook "${target}" {\n  assembly = "assembly.json"\n}\n`)).toBe(true);
+    expect(snippet.endsWith(`\nhook "${target}" {}\n`)).toBe(true);
   });
 
   it("emits no hook block for agents-md", () => {
