@@ -175,6 +175,7 @@ func ociE2EInstall(extraArgs ...string) {
 		"--set", "server.image.tag=" + serverTag,
 		"--set", "storage.filesystem.enabled=true",
 		"--set", "storage.filesystem.hostPath=/data/modules",
+		"--set", "scanning.cache.accessMode=ReadWriteOnce",
 		"--wait",
 		"--timeout", "10m",
 	}
