@@ -120,18 +120,37 @@ var _ = Describe("Agent assembly export and advise", Label("assembly"), Ordered,
 	BeforeAll(func() {
 		chartPath, err := utils.GetChartPath()
 		ExpectWithOffset(1, err).NotTo(HaveOccurred())
+		serverRepo, serverTag := utils.SplitImageRef(serverImage)
 
-		By("enabling Assembly Line and anonymous auth so unauthenticated agent assembly requests reach the handlers")
-		cmd := exec.Command("helm", "upgrade", helmReleaseName, chartPath,
+		By("installing the server with Assembly Line and anonymous auth so unauthenticated agent assembly requests reach the handlers")
+		args := []string{
+			"upgrade", helmReleaseName, chartPath,
+			"--install",
+			"--create-namespace",
 			"--namespace", namespace,
-			"--reuse-values",
+			"--skip-crds",
+			"--set", "monitoring.enabled=false",
+			"--set", "monitoring.bundled.enabled=false",
+			"--set", "global.image.tag=",
+			"--set", "depot.enabled=false",
+			"--set", "module.enabled=false",
+			"--set", "provider.enabled=false",
+			"--set", "version.enabled=false",
+			"--set", "scanning.enabled=false",
+			"--set", "scanning.providerScanning=false",
+			"--set", "server.enabled=true",
+			"--set", fmt.Sprintf("server.image.repository=%s", serverRepo),
+			"--set", fmt.Sprintf("server.image.tag=%s", serverTag),
+			"--set", "valkey.dataStorage.enabled=false",
 			"--set", "server.anonymousAuth=true",
 			"--set", "assembly.enabled=true",
 			"--wait",
 			"--timeout", "5m",
-		)
+		}
+		args = append(args, utils.CoverageHelmArgs()...)
+		cmd := exec.Command("helm", args...)
 		_, err = utils.Run(cmd)
-		ExpectWithOffset(1, err).NotTo(HaveOccurred(), "Failed to enable Assembly Line")
+		ExpectWithOffset(1, err).NotTo(HaveOccurred(), "Failed to install server with Assembly Line enabled")
 
 		cancelPortForward = assemblyE2EPortForward()
 	})
@@ -141,20 +160,10 @@ var _ = Describe("Agent assembly export and advise", Label("assembly"), Ordered,
 			cancelPortForward()
 		}
 
-		chartPath, err := utils.GetChartPath()
-		ExpectWithOffset(1, err).NotTo(HaveOccurred())
-
-		By("restoring Assembly Line and anonymous auth to their defaults")
-		cmd := exec.Command("helm", "upgrade", helmReleaseName, chartPath,
-			"--namespace", namespace,
-			"--reuse-values",
-			"--set", "server.anonymousAuth=false",
-			"--set", "assembly.enabled=false",
-			"--wait",
-			"--timeout", "5m",
-		)
-		_, err = utils.Run(cmd)
-		ExpectWithOffset(1, err).NotTo(HaveOccurred(), "Failed to restore Assembly Line")
+		By("uninstalling the server release")
+		cmd := exec.Command("helm", "uninstall", helmReleaseName, "--namespace", namespace, "--ignore-not-found")
+		_, err := utils.Run(cmd)
+		ExpectWithOffset(1, err).NotTo(HaveOccurred(), "Failed to uninstall server release")
 	})
 
 	It("should reject an export with a delegate cycle", func() {
