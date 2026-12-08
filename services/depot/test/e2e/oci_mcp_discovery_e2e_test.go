@@ -44,6 +44,7 @@ metadata:
   name: e2e-depot-tag-and-constraints
   namespace: %s
 spec:
+  versions: []
   ociArtifactConfig:
     artifactType: Helm
     mirror:
@@ -66,6 +67,7 @@ metadata:
   name: e2e-depot-tag-pattern
   namespace: %s
 spec:
+  versions: []
   ociArtifactConfig:
     artifactType: Helm
     mirror:

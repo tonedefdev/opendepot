@@ -47,6 +47,7 @@ metadata:
   name: e2e-build-helm
   namespace: %s
 spec:
+  versions: []
   ociArtifactConfig:
     artifactType: Helm
     build:
@@ -66,6 +67,7 @@ metadata:
   name: e2e-build-context-escape
   namespace: %s
 spec:
+  versions: []
   ociArtifactConfig:
     artifactType: Image
     build:
@@ -86,6 +88,7 @@ metadata:
   name: e2e-build-reserved-arg
   namespace: %s
 spec:
+  versions: []
   ociArtifactConfig:
     artifactType: Image
     build:
@@ -163,6 +166,7 @@ metadata:
   name: e2e-build-happy
   namespace: %s
 spec:
+  versions: []
   ociArtifactConfig:
     artifactType: Image
     platforms:

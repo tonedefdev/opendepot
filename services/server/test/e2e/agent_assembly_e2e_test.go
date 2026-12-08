@@ -144,6 +144,7 @@ var _ = Describe("Agent assembly export and advise", Label("assembly"), Ordered,
 			"--set", "valkey.dataStorage.enabled=false",
 			"--set", "server.anonymousAuth=true",
 			"--set", "assembly.enabled=true",
+			"--set", "ui.baseUrl=http://opendepot.localtest.me",
 			"--wait",
 			"--timeout", "5m",
 		}

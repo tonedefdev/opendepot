@@ -48,6 +48,7 @@ metadata:
   name: e2e-no-source
   namespace: ` + namespace + `
 spec:
+  versions: []
   ociArtifactConfig:
     artifactType: Generic
 `
@@ -64,6 +65,7 @@ metadata:
   name: e2e-tag-and-constraints
   namespace: ` + namespace + `
 spec:
+  versions: []
   ociArtifactConfig:
     artifactType: Helm
     mirror:
@@ -85,6 +87,7 @@ metadata:
   name: e2e-platforms-generic
   namespace: ` + namespace + `
 spec:
+  versions: []
   ociArtifactConfig:
     artifactType: Generic
     mirror:
@@ -122,6 +125,7 @@ metadata:
   name: e2e-mirror-helm
   namespace: %s
 spec:
+  versions: []
   ociArtifactConfig:
     artifactType: Helm
     mirror:

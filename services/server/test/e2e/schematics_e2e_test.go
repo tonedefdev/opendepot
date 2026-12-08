@@ -127,6 +127,7 @@ var _ = Describe("Schematic write authorization", Label("schematics"), Ordered, 
 			"--set", "valkey.dataStorage.enabled=false",
 			"--set", "server.anonymousAuth=true",
 			"--set", "assembly.enabled=true",
+			"--set", "ui.baseUrl=http://opendepot.localtest.me",
 			"--wait",
 			"--timeout", "5m",
 		}
