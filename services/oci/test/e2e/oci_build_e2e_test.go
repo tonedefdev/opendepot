@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -35,7 +36,14 @@ var ociBuildE2EOwner = os.Getenv("OCI_BUILD_E2E_REPO_OWNER")
 
 var _ = Describe("oci-builds", Label("oci-builds"), Ordered, func() {
 	BeforeAll(func() {
-		ociE2EInstall("-f", "values-oci-builds-e2e.yaml")
+		repoRoot, err := utils.GetRepoRoot()
+		Expect(err).NotTo(HaveOccurred())
+
+		valuesPath := filepath.Join(repoRoot, "services", "oci", "test", "e2e", "values-oci-builds-e2e.yaml")
+		_, err = os.Stat(valuesPath)
+		Expect(err).NotTo(HaveOccurred())
+
+		ociE2EInstall("-f", valuesPath)
 	})
 
 	Context("build admission validation", func() {
