@@ -1161,11 +1161,14 @@ spec:
 
 var _ = Describe("Provider Immutability", Ordered, func() {
 	const (
-		immNamespace    = "opendepot-system"
+		immNamespace = "opendepot-system"
+		// metadata.name must differ from the main suite's Provider "null".
 		immProviderName = "null-immutable"
+		// providerConfig.name must be a real upstream provider; the Version CR name is derived from it.
+		immUpstreamName = "null"
 		immStoragePath  = "/data/modules"
 		immVersion      = "3.2.2"
-		immVersionName  = "null-immutable-3-2-2-linux-amd64"
+		immVersionName  = "null-3-2-2-linux-amd64"
 		// A base64-encoded 32-byte value that cannot match the real archive SHA-256.
 		immTamperedChecksum = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 	)
@@ -1191,7 +1194,7 @@ spec:
         directoryPath: %s
   versions:
     - version: "%s"
-`, immProviderName, immNamespace, immProviderName, immStoragePath, immVersion)
+`, immProviderName, immNamespace, immUpstreamName, immStoragePath, immVersion)
 
 		providerFile := filepath.Join(GinkgoT().TempDir(), "immutable-provider.yaml")
 		Expect(os.WriteFile(providerFile, []byte(providerYAML), 0600)).To(Succeed())
@@ -1202,6 +1205,11 @@ spec:
 
 	AfterAll(func() {
 		cmd := exec.Command("kubectl", "delete", "provider", immProviderName,
+			"-n", immNamespace, "--ignore-not-found",
+		)
+		_, _ = utils.Run(cmd)
+
+		cmd = exec.Command("kubectl", "delete", "version", immVersionName,
 			"-n", immNamespace, "--ignore-not-found",
 		)
 		_, _ = utils.Run(cmd)
