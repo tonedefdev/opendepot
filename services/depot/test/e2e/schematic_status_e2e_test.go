@@ -63,7 +63,7 @@ const (
 	schematicStatusCRName        = "schematic-status-e2e"
 	schematicStatusAgentCRName   = "schematic-status-e2e-agent"
 	schematicStatusAgentVersion  = "0.9.0"
-	schematicStatusVersionCRName = "agent-code-review-0-9-0"
+	schematicStatusVersionCRName = "schematic-status-e2e-agent-0-9-0"
 )
 
 var _ = Describe("Schematic status reconciliation", Label("schematics"), Ordered, func() {
@@ -108,6 +108,27 @@ spec:
   - version: "%s"
 `, schematicStatusAgentCRName, namespace, schematicStatusAgentVersion)
 
+	// versionManifest is the Version that the agent controller creates from agentManifest. The agent controller is not
+	// deployed in the depot e2e suite, so the Version is applied directly with the same labels and agentSourceRef.
+	versionManifest := fmt.Sprintf(`apiVersion: opendepot.defdev.io/v1alpha1
+kind: Version
+metadata:
+  name: %s
+  namespace: %s
+  labels:
+    opendepot.defdev.io/agent: %s
+    opendepot.defdev.io/namespace: %s
+spec:
+  type: Agent
+  version: "%s"
+  agentSourceRef:
+    name: code-review
+    repoOwner: tonedefdev
+    repoUrl: https://github.com/tonedefdev/opendepot
+    path: .github/agents
+    tagPrefix: opendepot-
+`, schematicStatusVersionCRName, namespace, schematicStatusAgentCRName, namespace, schematicStatusAgentVersion)
+
 	BeforeAll(func() {
 		By("cleaning up any Schematic, Agent, and Version from previous runs")
 		schematicStatusDelete()
@@ -142,6 +163,9 @@ spec:
 	It("should report Available and valid=true when a synced Agent Version exists", func() {
 		By("creating the Agent that the Schematic references")
 		schematicStatusApply(agentManifest)
+
+		By("creating the Agent Version that the agent controller would create for the Agent")
+		schematicStatusApply(versionManifest)
 
 		By("waiting for the Agent Version to sync")
 		Eventually(func(g Gomega) {
