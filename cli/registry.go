@@ -13,13 +13,14 @@ import (
 )
 
 const (
-	targetCopilot  = "copilot"
-	targetClaude   = "claude"
-	targetCodex    = "codex"
-	targetGrok     = "grok"
-	targetAgentsMD = "agents-md"
-	targetCustom   = "path"
-	agentsMDFile   = "AGENTS.md"
+	targetCopilot     = "copilot"
+	targetClaude      = "claude"
+	targetCodex       = "codex"
+	targetGrok        = "grok"
+	targetAntigravity = "antigravity"
+	targetAgentsMD    = "agents-md"
+	targetCustom      = "path"
+	agentsMDFile      = "AGENTS.md"
 
 	// The home-directory folders that the user-level targets install into. Codex skills live under
 	// agentsHomeDir and Codex agents under codexHomeDir.

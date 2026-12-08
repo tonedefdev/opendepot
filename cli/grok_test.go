@@ -39,6 +39,42 @@ func TestGrokTargetInstallsToProjectFolders(t *testing.T) {
 	}
 }
 
+func TestGrokUserSkillAndAgentResolveToSpikeLayout(t *testing.T) {
+	isolateHome(t)
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	p := &project{targets: []string{targetGrok}}
+
+	cases := []struct {
+		name string
+		e    entry
+		want string
+	}{
+		{name: "skill", e: entry{kind: kindSkill, name: "lint", scope: scopeUser}, want: filepath.Join(home, ".grok", "skills", "lint")},
+		{name: "agent", e: entry{kind: kindAgent, name: "reviewer", scope: scopeUser}, want: filepath.Join(home, ".grok", "agents", "reviewer.md")},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := p.installTargets(tc.e)
+			if err != nil {
+				t.Fatalf("installTargets() error = %v", err)
+			}
+
+			if len(got) != 1 || got[0].path != tc.want || got[0].label != targetGrok {
+				t.Fatalf("installTargets() = %+v, want one grok target at %q", got, tc.want)
+			}
+
+			if !safeInstallPath(got[0].path) {
+				t.Fatalf("grok user target %q is rejected by safeInstallPath", got[0].path)
+			}
+		})
+	}
+}
+
 func TestGrokAgentTargetRejectsTOMLFormat(t *testing.T) {
 	if agentTargetAccepts(targetGrok, true) {
 		t.Fatal("agentTargetAccepts(grok, toml) = true, want false")

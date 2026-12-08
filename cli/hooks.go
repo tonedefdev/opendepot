@@ -34,6 +34,7 @@ var hookWriters = map[string]hookWriter{
 	targetCopilot: copilotHookWriter,
 	targetClaude:  claudeHookWriter,
 	targetCodex:   codexHookWriter,
+	targetGrok:    grokHookWriter,
 }
 
 // routeCommand returns the assembly route handler command that every gated tool shares. The command names no caller
