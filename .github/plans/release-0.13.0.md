@@ -510,6 +510,7 @@ Steps marked **[SHARED]** change shared files (`api/v1alpha1/types.go`, `go.work
 - Client config renderers for each install target: Copilot (`.vscode/mcp.json`), Claude (`.mcp.json`), Codex (`.codex/config.toml`, with `[mcp_servers.<name>]` TOML tables, not `.mcp.json`; confirm the project-trust requirement before writing it), and a custom path. (Spikes g.)
   - Each entry launches the locally installed, verified copy. For Image, the entry runs the pinned digest from the OpenDepot OCI endpoint.
   - The renderers merge into existing files and only change entries marked as managed by OpenDepot.
+- Codex (`.codex/config.toml`) loads only for trusted projects, so the Codex renderer depends on project trust. Resolved in `.github/plans/0.13.0-spike-codex-delegation.md`.
 - Golden-file tests.
 
 **Step 17. Agent controller: `MCPServerReconciler`.**
@@ -633,7 +634,9 @@ Steps marked **[SHARED]** change shared files (`api/v1alpha1/types.go`, `go.work
 **Step 29. CLI `mcp_server` entries and MCP config targets.**
 - **Depends on:** 16, 18.
 - **Files:** `cli/config.go`, `cli/lock.go`, `cli/mcp.go` (new), `cli/mcp_test.go` (new), `cli/config_test.go`, and `cli/lock_test.go`.
-- `opendepot.hcl` gets an `mcp_server "<ns>/<name>" { version = "...", targets = [...] }` block. The lock records `zh:`, `h1:`, and `signature_hash` the same as agents. For Image, it records the OCI digest instead.
+- **CLI-only scope.** This step changes the CLI. It does not change the server, the agent controller, the UI, or the chart.
+- `opendepot.hcl` gets an `mcp_server "<ns>/<name>" { version = "...", scope = "project" | "user", destinations = [...] }` block. `scope` is required on every `agent`, `agent_skill`, and `mcp_server` block, with no default. A missing or invalid value is a parse error. The `opendepot` block gets no `scope`. The `mcp_server` field `targets` is renamed to `destinations`.
+- The lock records `zh:`, `h1:`, and `signature_hash` the same as agents. For Image, it records the OCI digest instead.
 - On `apply`, the CLI:
   - Verifies the signature and hashes.
   - Unpacks to `.opendepot/mcp/<ns>/<name>/<version>/`.
@@ -661,7 +664,7 @@ Steps marked **[SHARED]** change shared files (`api/v1alpha1/types.go`, `go.work
 - Exit codes: 0 allows, 2 denies (with the reason on stderr), and 1 is an error.
 - The deterministic policy comes from `pkg/agentassembly`. Retry counters are kept in the state file, keyed by the assembly digest and link.
 - With `--jev`, the CLI calls `POST /opendepot/agents/v1/handoff` with a timeout of 3 s or less. When the server can't be reached, it uses the saved decision. Jev can only turn an allow into a "stop retrying", never a deny into an allow.
-- Document how to wire it into hooks for each platform, as confirmed in Step 2(g). Delegation matchers: Copilot `^(task|runSubagent|Agent|Task)$`, which denies with JSON `permissionDecision: deny` on stdout. Claude `Agent|Task`, which denies with `hookSpecificOutput.permissionDecision: deny` or exit 2. `runSubagent` is deprecated in Copilot (removal February 2027), so keep it in the matcher only for compatibility.
+- Document how to wire it into hooks for each platform, as confirmed in `.github/plans/0.13.0-spike-hooks.md`. Delegation matchers: Copilot `^(task|runSubagent|Agent|Task)$`, which denies with JSON `permissionDecision: deny` on stdout. Claude `Agent|Task`, which denies with `hookSpecificOutput.permissionDecision: deny` or exit 2. `runSubagent` is deprecated in Copilot (removal February 2027), so keep it in the matcher only for compatibility.
 
 **Step 33. CLI command wiring. [SHARED]**
 - **Depends on:** 29, 30, 32.

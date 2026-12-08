@@ -67,6 +67,7 @@ type entryBlock struct {
 	Name       string  `hcl:"name,label"`
 	Source     string  `hcl:"source"`
 	Version    string  `hcl:"version"`
+	Scope      string  `hcl:"scope,optional"`
 	SigningKey *string `hcl:"signing_key,optional"`
 	Path       *string `hcl:"path,optional"`
 }
@@ -74,9 +75,10 @@ type entryBlock struct {
 // mcpBlock is an opendepot.hcl mcp_server block. Its label is namespace/name, and the registry host comes from the
 // project.
 type mcpBlock struct {
-	Name    string   `hcl:"name,label"`
-	Version string   `hcl:"version"`
-	Targets []string `hcl:"targets"`
+	Name         string   `hcl:"name,label"`
+	Version      string   `hcl:"version"`
+	Scope        string   `hcl:"scope,optional"`
+	Destinations []string `hcl:"destinations"`
 }
 
 // entry is a validated opendepot.hcl agent_skill, agent, or mcp_server block.
@@ -275,6 +277,24 @@ func resolveListRegistry(explicit string, proj *project) (string, error) {
 
 var errNoRegistry = errors.New("no registry could be determined: pass --registry, or set registry in the opendepot block of opendepot.hcl")
 
+// Install scopes. A block's scope decides whether its files are written under the project or the user's home.
+const (
+	scopeProject = "project"
+	scopeUser    = "user"
+)
+
+// validateScope requires scope to be "project" or "user". The value has no default, so a missing scope is an error.
+func validateScope(scope string) error {
+	switch scope {
+	case "":
+		return fmt.Errorf(`scope is required; set scope = "project" or "user"`)
+	case scopeProject, scopeUser:
+		return nil
+	default:
+		return fmt.Errorf(`invalid scope %q; must be "project" or "user"`, scope)
+	}
+}
+
 func newEntry(kind entryKind, b entryBlock) (entry, error) {
 	if b.Name == "" {
 		return entry{}, fmt.Errorf("block label must not be empty")
@@ -286,6 +306,10 @@ func newEntry(kind entryKind, b entryBlock) (entry, error) {
 
 	if _, err := version.NewConstraint(b.Version); err != nil {
 		return entry{}, fmt.Errorf("invalid version constraint %q: %w", b.Version, err)
+	}
+
+	if err := validateScope(b.Scope); err != nil {
+		return entry{}, err
 	}
 
 	e := entry{kind: kind, name: b.Name, source: b.Source, constraint: b.Version}
@@ -326,26 +350,30 @@ func newMCPEntry(b mcpBlock, host string) (entry, error) {
 		return entry{}, fmt.Errorf("invalid version constraint %q: %w", b.Version, err)
 	}
 
+	if err := validateScope(b.Scope); err != nil {
+		return entry{}, err
+	}
+
 	managed, err := mcpManagedName(src)
 	if err != nil {
 		return entry{}, err
 	}
 
-	if len(b.Targets) == 0 {
-		return entry{}, fmt.Errorf("targets must not be empty")
+	if len(b.Destinations) == 0 {
+		return entry{}, fmt.Errorf("destinations must not be empty")
 	}
 
 	var targets []installTarget
 	seen := map[string]bool{}
 	custom := 0
-	for _, t := range b.Targets {
+	for _, t := range b.Destinations {
 		target, err := validMCPTarget(t)
 		if err != nil {
 			return entry{}, err
 		}
 
 		if seen[target.label] {
-			return entry{}, fmt.Errorf("duplicate target %q", t)
+			return entry{}, fmt.Errorf("duplicate destination %q", t)
 		}
 
 		if target.label == targetCustom {
@@ -379,16 +407,16 @@ func validMCPTarget(t string) (installTarget, error) {
 
 	clean := filepath.Clean(t)
 	if !filepath.IsLocal(clean) || clean == "." || clean == agentsMDFile || clean == configFileName || clean == lockFileName {
-		return installTarget{}, fmt.Errorf("target %q must be copilot, claude, codex, or a relative .json or .toml path inside the project", t)
+		return installTarget{}, fmt.Errorf("destination %q must be copilot, claude, codex, or a relative .json or .toml path inside the project", t)
 	}
 
 	if !strings.HasSuffix(clean, ".json") && !strings.HasSuffix(clean, ".toml") {
-		return installTarget{}, fmt.Errorf("target %q must be copilot, claude, codex, or a relative .json or .toml path inside the project", t)
+		return installTarget{}, fmt.Errorf("destination %q must be copilot, claude, codex, or a relative .json or .toml path inside the project", t)
 	}
 
 	for _, p := range mcpNamedPaths {
 		if p == clean {
-			return installTarget{}, fmt.Errorf("target %q is a named target; use its name instead", t)
+			return installTarget{}, fmt.Errorf("destination %q is a named destination; use its name instead", t)
 		}
 	}
 

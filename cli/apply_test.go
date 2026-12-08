@@ -62,11 +62,13 @@ func writeProject(t *testing.T, dir, host, signingKey string) {
 agent_skill "lint" {
   source  = "%[1]s/acme/lint"
   version = ">= 1.0.0"%[2]s
+  scope   = "project"
 }
 
 agent "reviewer" {
   source  = "%[1]s/acme/reviewer"
   version = ">= 1.0.0"%[2]s
+  scope   = "project"
 }
 `, host, pin)
 	if err := os.WriteFile(filepath.Join(dir, configFileName), []byte(body), 0o644); err != nil {
@@ -106,6 +108,7 @@ func writeSkillProject(t *testing.T, dir, host, version string) {
 agent_skill "lint" {
   source  = "%[1]s/acme/lint"
   version = "%[2]s"
+  scope   = "project"
 }
 `, host, version)
 	if err := os.WriteFile(filepath.Join(dir, configFileName), []byte(body), 0o644); err != nil {
@@ -256,6 +259,7 @@ func TestRotatedKeyRequiresTrustNewKey(t *testing.T) {
 }
 
 func TestResignedLockedVersionFailsSignatureHash(t *testing.T) {
+	isolateHome(t)
 	reg := newFakeRegistry(t)
 	publishStandard(t, reg)
 	dir := t.TempDir()
@@ -332,6 +336,7 @@ func TestBlockedVersionIsNotInstalled(t *testing.T) {
 }
 
 func TestYankedSkippedUnlessAllowed(t *testing.T) {
+	isolateHome(t)
 	reg := newFakeRegistry(t)
 	reg.publish(t, kindSkill, "lint",
 		release{version: "1.0.0", files: map[string]string{"SKILL.md": skillDoc}},
@@ -351,6 +356,7 @@ func TestYankedSkippedUnlessAllowed(t *testing.T) {
 	}
 
 	allowDir := t.TempDir()
+	isolateHome(t)
 	writeProject(t, allowDir, reg.host, "")
 	if err := testApp(reg, allowDir).applyProject(context.Background(), applyOptions{allowYanked: true}); err != nil {
 		t.Fatalf("apply with allow-yanked: %v", err)
@@ -956,5 +962,30 @@ func TestLockedUnavailableVersionRequiresUpgrade(t *testing.T) {
 
 	if got := lockedVersion(t, dir, source); got != "1.0.0" {
 		t.Fatalf("locked version after explicit fallback = %q, want 1.0.0", got)
+	}
+}
+
+func TestApplyRefusesSymlinkedLockFile(t *testing.T) {
+	isolateHome(t)
+	reg := newFakeRegistry(t)
+	publishStandard(t, reg)
+	dir := t.TempDir()
+	writeProject(t, dir, reg.host, "")
+	outside := filepath.Join(t.TempDir(), "opendepot.lock.hcl")
+	if err := os.WriteFile(outside, []byte("outside\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Symlink(outside, filepath.Join(dir, lockFileName)); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+
+	err := testApp(reg, dir).applyProject(context.Background(), applyOptions{})
+	if err == nil || !strings.Contains(err.Error(), "refusing to follow symlink") {
+		t.Fatalf("applyProject() error = %v, want symlink refusal", err)
+	}
+
+	if got := readFile(t, outside); got != "outside\n" {
+		t.Fatalf("applyProject() wrote through the symlink: %q", got)
 	}
 }

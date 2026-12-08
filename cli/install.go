@@ -654,7 +654,11 @@ func (a *app) applyProject(ctx context.Context, opts applyOptions) error {
 	}
 
 	if opts.dryRun {
-		return a.printPlan(staged, prev, existing, agentsContent, stale)
+		return a.printPlan(staged, prev, existing, agentsContent, stale, opts.force)
+	}
+
+	if err := a.checkOverwrites(staged, prev, opts.force); err != nil {
+		return err
 	}
 
 	for _, s := range staged {
@@ -704,7 +708,7 @@ func (a *app) applyProject(ctx context.Context, opts applyOptions) error {
 			return err
 		}
 
-		if err := os.WriteFile(a.path(agentsMDFile), []byte(agentsContent), 0o644); err != nil {
+		if err := writeFileNoFollow(a.path(agentsMDFile), []byte(agentsContent), 0o644); err != nil {
 			return err
 		}
 	}
@@ -787,7 +791,7 @@ func (a *app) applyProject(ctx context.Context, opts applyOptions) error {
 		return err
 	}
 
-	return os.WriteFile(a.path(lockFileName), rendered, 0o644)
+	return writeFileNoFollow(a.path(lockFileName), rendered, 0o644)
 }
 
 func blockHash(blocks []agentsBlock, source string) (string, error) {

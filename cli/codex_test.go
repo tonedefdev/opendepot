@@ -24,6 +24,7 @@ func writeAgentProject(t *testing.T, dir, host string, targets []string) {
 agent "reviewer" {
   source  = "` + host + `/acme/reviewer"
   version = ">= 1.0.0"
+  scope   = "project"
 }
 `
 	if err := os.WriteFile(filepath.Join(dir, configFileName), []byte(body), 0o644); err != nil {

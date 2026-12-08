@@ -25,7 +25,7 @@ type planRow struct {
 }
 
 // printPlan reports what apply would change. It runs after verification and never writes.
-func (a *app) printPlan(staged []*stagedEntry, prev *lockFile, existing []byte, agentsContent string, stale []string) error {
+func (a *app) printPlan(staged []*stagedEntry, prev *lockFile, existing []byte, agentsContent string, stale []string, force bool) error {
 	st := newStyler(a.out)
 
 	existingBlocks, err := parseAgentsBlocks(string(existing))
@@ -64,7 +64,7 @@ func (a *app) printPlan(staged []*stagedEntry, prev *lockFile, existing []byte, 
 			case s.kind == kindMCP:
 				row.sym, err = a.planMCPTarget(s, t, lockedInstalledHash(le, locked, t.label))
 			default:
-				row.sym, err = a.planTarget(s, t, lockedInstalledHash(le, locked, t.label))
+				row.sym, err = a.planTarget(s, t, lockedInstalledHash(le, locked, t.label), force)
 			}
 
 			if err != nil {
@@ -168,8 +168,31 @@ func (a *app) printPlan(staged []*stagedEntry, prev *lockFile, existing []byte, 
 	return nil
 }
 
+// checkOverwrites refuses before any write when apply would overwrite a target that was edited locally and force is
+// not set. It runs the same comparison as the plan, so a refusal names the same path.
+func (a *app) checkOverwrites(staged []*stagedEntry, prev *lockFile, force bool) error {
+	for _, s := range staged {
+		if s.kind == kindMCP {
+			continue
+		}
+
+		le, locked := prev.find(s.source)
+		for _, t := range s.targets {
+			if t.label == targetAgentsMD {
+				continue
+			}
+
+			if _, err := a.planTarget(s, t, lockedInstalledHash(le, locked, t.label), force); err != nil {
+				return &sourceError{source: s.source, err: err}
+			}
+		}
+	}
+
+	return nil
+}
+
 // planTarget compares one install target against the staged content and the lock file.
-func (a *app) planTarget(s *stagedEntry, t installTarget, locked string) (string, error) {
+func (a *app) planTarget(s *stagedEntry, t installTarget, locked string, force bool) (string, error) {
 	if err := a.ensureNoSymlinks(t.path); err != nil {
 		return "", err
 	}
@@ -197,6 +220,10 @@ func (a *app) planTarget(s *stagedEntry, t installTarget, locked string) (string
 
 	if cur == locked {
 		return planChange, nil
+	}
+
+	if !force {
+		return "", fmt.Errorf("%s was edited locally and would be overwritten; re-run with --force to overwrite it", t.path)
 	}
 
 	return planOverwrite, nil

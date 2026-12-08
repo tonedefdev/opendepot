@@ -435,7 +435,7 @@ func TestListRegistryResolution(t *testing.T) {
 
 	t.Run("single host inferred from sources", func(t *testing.T) {
 		writeListProject(t, a.dir, "")
-		src := "agent_skill \"lint\" {\n  source = \"" + host + "/acme/lint\"\n  version = \"1.0.0\"\n}\n"
+		src := "agent_skill \"lint\" {\n  source = \"" + host + "/acme/lint\"\n  version = \"1.0.0\"\n  scope = \"project\"\n}\n"
 		appendProject(t, a.dir, src)
 		if err := a.listCatalog(context.Background(), kindSkill, listOptions{}); err != nil {
 			t.Fatal(err)

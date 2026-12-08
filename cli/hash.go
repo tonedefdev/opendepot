@@ -95,5 +95,21 @@ func copyFile(src, dst string, perm os.FileMode) error {
 		return err
 	}
 
-	return os.WriteFile(dst, data, perm)
+	return writeFileNoFollow(dst, data, perm)
+}
+
+// writeFileNoFollow writes data to dst like os.WriteFile, but the open fails instead of following a symlink placed at
+// dst after the path was checked.
+func writeFileNoFollow(dst string, data []byte, perm os.FileMode) error {
+	f, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|noFollowFlag, perm)
+	if err != nil {
+		return err
+	}
+
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+
+	return f.Close()
 }
