@@ -98,6 +98,22 @@ func wave7mGetVersion(t *testing.T, reconciler *VersionReconciler, name string) 
 	return version
 }
 
+func wave7mSyncThenSetForceSync(t *testing.T, reconciler *VersionReconciler, version *opendepotv1alpha1.Version) *opendepotv1alpha1.Version {
+	t.Helper()
+
+	if _, err := reconciler.Reconcile(context.Background(), wave6KRequest(version.Name)); err != nil {
+		t.Fatalf("first Reconcile: %v", err)
+	}
+
+	current := wave7mGetVersion(t, reconciler, version.Name)
+	current.Spec.ForceSync = true
+	if err := reconciler.Update(context.Background(), current); err != nil {
+		t.Fatalf("set forceSync: %v", err)
+	}
+
+	return current
+}
+
 func TestWave7MReconcileModuleFirstSyncStoresArchive(t *testing.T) {
 	dir := t.TempDir()
 	counts := wave7mArchiveTransport(t, moduleTestArchive(t), http.StatusOK)
@@ -512,17 +528,8 @@ func TestWave7MReconcileProviderImmutableForceSyncRejectsChangedArchive(t *testi
 	immutable := true
 	version := wave7mImmutableProviderVersion("null-immutable-reject-3-2-4", t.TempDir(), &immutable)
 	reconciler := wave7mProviderFlowReconciler(t, version)
-
-	if _, err := reconciler.Reconcile(context.Background(), wave6KRequest(version.Name)); err != nil {
-		t.Fatalf("first Reconcile: %v", err)
-	}
-
-	current := wave7mGetVersion(t, reconciler, version.Name)
+	current := wave7mSyncThenSetForceSync(t, reconciler, version)
 	originalChecksum := *current.Status.Checksum
-	current.Spec.ForceSync = true
-	if err := reconciler.Update(context.Background(), current); err != nil {
-		t.Fatalf("set forceSync: %v", err)
-	}
 
 	upstream.body = []byte("provider archive v2")
 	_, err := reconciler.Reconcile(context.Background(), wave6KRequest(version.Name))
@@ -550,16 +557,7 @@ func TestWave7MReconcileProviderImmutableForceSyncUnchangedArchiveSucceeds(t *te
 	immutable := true
 	version := wave7mImmutableProviderVersion("null-immutable-same-3-2-4", t.TempDir(), &immutable)
 	reconciler := wave7mProviderFlowReconciler(t, version)
-
-	if _, err := reconciler.Reconcile(context.Background(), wave6KRequest(version.Name)); err != nil {
-		t.Fatalf("first Reconcile: %v", err)
-	}
-
-	current := wave7mGetVersion(t, reconciler, version.Name)
-	current.Spec.ForceSync = true
-	if err := reconciler.Update(context.Background(), current); err != nil {
-		t.Fatalf("set forceSync: %v", err)
-	}
+	wave7mSyncThenSetForceSync(t, reconciler, version)
 
 	if _, err := reconciler.Reconcile(context.Background(), wave6KRequest(version.Name)); err != nil {
 		t.Fatalf("forced Reconcile with unchanged archive: %v", err)
@@ -581,16 +579,7 @@ func TestWave7MReconcileProviderMutableForceSyncOverwritesChangedArchive(t *test
 	immutable := false
 	version := wave7mImmutableProviderVersion("null-mutable-overwrite-3-2-4", t.TempDir(), &immutable)
 	reconciler := wave7mProviderFlowReconciler(t, version)
-
-	if _, err := reconciler.Reconcile(context.Background(), wave6KRequest(version.Name)); err != nil {
-		t.Fatalf("first Reconcile: %v", err)
-	}
-
-	current := wave7mGetVersion(t, reconciler, version.Name)
-	current.Spec.ForceSync = true
-	if err := reconciler.Update(context.Background(), current); err != nil {
-		t.Fatalf("set forceSync: %v", err)
-	}
+	wave7mSyncThenSetForceSync(t, reconciler, version)
 
 	updated := []byte("provider archive v2")
 	upstream.body = updated
