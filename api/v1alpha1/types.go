@@ -1178,6 +1178,12 @@ type VersionSpec struct {
 type VersionStatus struct {
 	// The SHA256 checksum of the module as a base64 encoded string.
 	Checksum *string `json:"checksum,omitempty"`
+	// StorageChecksum is the storage backend's native server-verified digest recorded on upload
+	// (e.g., "crc32c:<base64>" for GCS or "md5:<base64>" for Azure Blob Storage). Used as an extra
+	// zero-egress check to verify the stored object has not been replaced in the bucket while
+	// preserving Checksum (SHA-256) as the primary checksum.
+	// +optional
+	StorageChecksum *string `json:"storageChecksum,omitempty"`
 	// A flag that determines whether the Version has been successfully reconciled.
 	Synced bool `json:"synced"`
 	// The Version's reconciliation status.

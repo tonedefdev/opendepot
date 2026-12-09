@@ -2202,6 +2202,11 @@ func (in *VersionStatus) DeepCopyInto(out *VersionStatus) {
 		*out = new(string)
 		**out = **in
 	}
+	if in.StorageChecksum != nil {
+		in, out := &in.StorageChecksum, &out.StorageChecksum
+		*out = new(string)
+		**out = **in
+	}
 	if in.ArchiveSizeBytes != nil {
 		in, out := &in.ArchiveSizeBytes, &out.ArchiveSizeBytes
 		*out = new(int64)

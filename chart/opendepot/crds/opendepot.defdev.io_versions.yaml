@@ -1394,6 +1394,13 @@ spec:
                 required:
                 - scannedAt
                 type: object
+              storageChecksum:
+                description: |-
+                  StorageChecksum is the storage backend's native server-verified digest recorded on upload
+                  (e.g., "crc32c:<base64>" for GCS or "md5:<base64>" for Azure Blob Storage). Used as an extra
+                  zero-egress check to verify the stored object has not been replaced in the bucket while
+                  preserving Checksum (SHA-256) as the primary checksum.
+                type: string
               syncStatus:
                 description: The Version's reconciliation status.
                 type: string
