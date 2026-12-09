@@ -717,6 +717,24 @@ func TestWave7MReconcileProviderImmutableUnverifiableExistingObjectIsRefused(t *
 	}
 }
 
+func wave7mAssertProviderArchiveRejected(t *testing.T, reconciler *VersionReconciler, version *opendepotv1alpha1.Version, tmpDir, wantSubstring string) {
+	t.Helper()
+
+	_, _, _, _, err := reconciler.fetchProviderArchive(context.Background(), version)
+	if err == nil || !strings.Contains(err.Error(), wantSubstring) {
+		t.Fatalf("fetchProviderArchive error = %v, want a rejection containing %q", err, wantSubstring)
+	}
+
+	leftovers, err := os.ReadDir(tmpDir)
+	if err != nil {
+		t.Fatalf("read temp directory: %v", err)
+	}
+
+	if len(leftovers) != 0 {
+		t.Fatalf("temp directory has %d leftover file(s) after rejection, want none", len(leftovers))
+	}
+}
+
 func TestWave7MFetchProviderArchiveRejectsEmptyShasum(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Setenv("TMPDIR", tmpDir)
@@ -735,19 +753,7 @@ func TestWave7MFetchProviderArchiveRejectsEmptyShasum(t *testing.T) {
 	version := wave7mImmutableProviderVersion("null-empty-shasum-3-2-4", t.TempDir(), &immutable)
 	reconciler := wave7mProviderFlowReconciler(t, version)
 
-	_, _, _, _, err := reconciler.fetchProviderArchive(context.Background(), version)
-	if err == nil || !strings.Contains(err.Error(), "missing required shasum") {
-		t.Fatalf("fetchProviderArchive error = %v, want a missing shasum rejection", err)
-	}
-
-	leftovers, err := os.ReadDir(tmpDir)
-	if err != nil {
-		t.Fatalf("read temp directory: %v", err)
-	}
-
-	if len(leftovers) != 0 {
-		t.Fatalf("temp directory has %d leftover file(s) after rejection, want none", len(leftovers))
-	}
+	wave7mAssertProviderArchiveRejected(t, reconciler, version, tmpDir, "missing required shasum")
 }
 
 func TestWave7MFetchModuleArchiveAuthenticatedWithoutSecretErrors(t *testing.T) {
@@ -797,19 +803,7 @@ func TestWave7MFetchProviderArchiveRejectsShasumMismatch(t *testing.T) {
 	version := wave7mImmutableProviderVersion("null-shasum-mismatch-3-2-4", t.TempDir(), &immutable)
 	reconciler := wave7mProviderFlowReconciler(t, version)
 
-	_, _, _, _, err := reconciler.fetchProviderArchive(context.Background(), version)
-	if err == nil || !strings.Contains(err.Error(), "checksum mismatch") {
-		t.Fatalf("fetchProviderArchive error = %v, want a checksum mismatch rejection", err)
-	}
-
-	leftovers, err := os.ReadDir(tmpDir)
-	if err != nil {
-		t.Fatalf("read temp directory: %v", err)
-	}
-
-	if len(leftovers) != 0 {
-		t.Fatalf("temp directory has %d leftover file(s) after mismatch, want none", len(leftovers))
-	}
+	wave7mAssertProviderArchiveRejected(t, reconciler, version, tmpDir, "checksum mismatch")
 }
 
 func TestWave7MReconcileProviderImmutableNilStatusStorageErrorFailsWithoutPut(t *testing.T) {

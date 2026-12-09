@@ -644,9 +644,10 @@ func (s *seekStartFailReader) Seek(offset int64, whence int) (int64, error) {
 	return s.Reader.Seek(offset, whence)
 }
 
-func TestAzureBlobStoragePutObjectRewindFailureAfterMD5PassFails(t *testing.T) {
-	var blobPuts int
-	azureStorage := newTestAzureStorage(t, func(w http.ResponseWriter, r *http.Request) {
+func newTestAzureStorageCountingBlobPuts(t *testing.T, puts *int) *AzureBlobStorage {
+	t.Helper()
+
+	return newTestAzureStorage(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPut && isAzureContainerPath(r.URL.Path) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"name":"`+testAzureContainer+`"}`)
@@ -654,11 +655,16 @@ func TestAzureBlobStoragePutObjectRewindFailureAfterMD5PassFails(t *testing.T) {
 		}
 
 		if r.Method == http.MethodPut && r.URL.Path == "/"+testAzureContainer+"/"+testAzureBlob {
-			blobPuts++
+			*puts++
 		}
 
 		w.WriteHeader(http.StatusCreated)
 	})
+}
+
+func TestAzureBlobStoragePutObjectRewindFailureAfterMD5PassFails(t *testing.T) {
+	var blobPuts int
+	azureStorage := newTestAzureStorageCountingBlobPuts(t, &blobPuts)
 
 	soi := testAzureInput(testAzureBlob)
 	soi.FileReader = &seekStartFailReader{Reader: strings.NewReader("azure-archive-bytes")}
@@ -673,19 +679,7 @@ func TestAzureBlobStoragePutObjectRewindFailureAfterMD5PassFails(t *testing.T) {
 
 func TestAzureBlobStoragePutObjectReaderErrorDuringMD5PassFails(t *testing.T) {
 	var blobPuts int
-	azureStorage := newTestAzureStorage(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPut && isAzureContainerPath(r.URL.Path) {
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = io.WriteString(w, `{"name":"`+testAzureContainer+`"}`)
-			return
-		}
-
-		if r.Method == http.MethodPut && r.URL.Path == "/"+testAzureContainer+"/"+testAzureBlob {
-			blobPuts++
-		}
-
-		w.WriteHeader(http.StatusCreated)
-	})
+	azureStorage := newTestAzureStorageCountingBlobPuts(t, &blobPuts)
 
 	soi := testAzureInput(testAzureBlob)
 	soi.FileReader = &failingReadSeeker{size: 12}
