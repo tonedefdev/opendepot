@@ -350,10 +350,9 @@ func splitProviderSource(source string) (string, string, bool) {
 func (r *VersionReconciler) loadReducedSchema(ctx context.Context, version *opendepotv1alpha1.Version) (*providerschema.ReducedSchema, error) {
 	key := version.Status.ProviderSchemaRef.Key
 	soi := &types.StorageObjectInput{
-		Method:                  types.Get,
-		FilePath:                &key,
-		ExpectedStorageChecksum: version.Status.StorageChecksum,
-		Version:                 version,
+		Method:   types.Get,
+		FilePath: &key,
+		Version:  version,
 	}
 
 	storageInterface, err := r.resolveStorageInterface(ctx, soi)

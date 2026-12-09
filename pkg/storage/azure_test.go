@@ -348,6 +348,62 @@ func TestAzureBlobStorageGetObjectChecksumBackendError(t *testing.T) {
 	}
 }
 
+func TestAzureBlobStorageGetObjectChecksumDownloadNotFoundWrapsErrNotFound(t *testing.T) {
+	const payload = "azure-archive-bytes"
+	handler := azureBlobHandler(payload, azureMD5Header(payload), nil)
+	azureStorage := newTestAzureStorage(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/"+testAzureContainer+"/"+testAzureBlob {
+			writeAzureXML(w, http.StatusNotFound, testAzureBlobNotFoundXML)
+			return
+		}
+
+		handler(w, r)
+	})
+
+	expected := "md5:" + azureMD5Header("original-archive-bytes")
+	soi := testAzureInput(testAzureBlob)
+	soi.ExpectedStorageChecksum = &expected
+	err := azureStorage.GetObjectChecksum(context.Background(), soi)
+	if !errors.Is(err, ErrNotFound) {
+		t.Errorf("GetObjectChecksum error = %v, want wrapped ErrNotFound", err)
+	}
+
+	if soi.FileExists || soi.ObjectChecksum != nil || soi.StorageChecksum != nil {
+		t.Errorf("FileExists = %t, ObjectChecksum = %v, StorageChecksum = %v, want false and nil",
+			soi.FileExists, soi.ObjectChecksum, soi.StorageChecksum)
+	}
+}
+
+func TestAzureBlobStorageGetObjectChecksumTruncatedBodyReturnsError(t *testing.T) {
+	const payload = "azure-archive-bytes"
+	handler := azureBlobHandler(payload, azureMD5Header(payload), nil)
+	azureStorage := newTestAzureStorage(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/"+testAzureContainer+"/"+testAzureBlob {
+			w.Header().Set("Content-Length", fmt.Sprint(len(payload)))
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, payload[:5])
+			return
+		}
+
+		handler(w, r)
+	})
+
+	soi := testAzureInput(testAzureBlob)
+	err := azureStorage.GetObjectChecksum(context.Background(), soi)
+	if err == nil {
+		t.Fatal("expected an error for a truncated blob body")
+	}
+
+	if errors.Is(err, ErrNotFound) {
+		t.Errorf("truncated body should not be reported as ErrNotFound: %v", err)
+	}
+
+	if soi.FileExists || soi.ObjectChecksum != nil || soi.StorageChecksum != nil {
+		t.Errorf("FileExists = %t, ObjectChecksum = %v, StorageChecksum = %v, want false and nil",
+			soi.FileExists, soi.ObjectChecksum, soi.StorageChecksum)
+	}
+}
+
 func TestAzureBlobStorageDeleteObject(t *testing.T) {
 	var gotMethod, gotPath string
 	azureStorage := newTestAzureStorage(t, func(w http.ResponseWriter, r *http.Request) {
@@ -523,6 +579,126 @@ func TestAzureBlobStoragePutObjectUploadErrorResetsBytesWritten(t *testing.T) {
 
 	if soi.BytesWritten != 0 {
 		t.Errorf("BytesWritten = %d, want 0 after failed upload", soi.BytesWritten)
+	}
+}
+
+// failingReadSeeker reports a size on SeekEnd but fails every Read, simulating a source that breaks during the MD5 pass.
+type failingReadSeeker struct {
+	size int64
+}
+
+func (f *failingReadSeeker) Read(_ []byte) (int, error) {
+	return 0, errors.New("simulated read failure")
+}
+
+func (f *failingReadSeeker) Seek(offset int64, whence int) (int64, error) {
+	if whence == io.SeekEnd {
+		return f.size, nil
+	}
+
+	return offset, nil
+}
+
+func TestAzureBlobStorageGetObjectChecksumDownloadBackendErrorReturnsError(t *testing.T) {
+	const payload = "azure-archive-bytes"
+	handler := azureBlobHandler(payload, azureMD5Header(payload), nil)
+	azureStorage := newTestAzureStorage(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/"+testAzureContainer+"/"+testAzureBlob {
+			writeAzureXML(w, http.StatusForbidden, testAzureAccessDenied)
+			return
+		}
+
+		handler(w, r)
+	})
+
+	soi := testAzureInput(testAzureBlob)
+	err := azureStorage.GetObjectChecksum(context.Background(), soi)
+	if err == nil {
+		t.Fatal("expected an error for a blob download failure")
+	}
+
+	if errors.Is(err, ErrNotFound) {
+		t.Errorf("download failure should not be reported as ErrNotFound: %v", err)
+	}
+
+	if soi.FileExists || soi.ObjectChecksum != nil || soi.StorageChecksum != nil {
+		t.Errorf("FileExists = %t, ObjectChecksum = %v, StorageChecksum = %v, want false and nil",
+			soi.FileExists, soi.ObjectChecksum, soi.StorageChecksum)
+	}
+}
+
+// seekStartFailReader fails the second SeekStart, which runs after the MD5 pass has consumed the stream.
+type seekStartFailReader struct {
+	*strings.Reader
+	starts int
+}
+
+func (s *seekStartFailReader) Seek(offset int64, whence int) (int64, error) {
+	if whence == io.SeekStart {
+		s.starts++
+		if s.starts > 1 {
+			return 0, errors.New("simulated seek failure")
+		}
+	}
+
+	return s.Reader.Seek(offset, whence)
+}
+
+func TestAzureBlobStoragePutObjectRewindFailureAfterMD5PassFails(t *testing.T) {
+	var blobPuts int
+	azureStorage := newTestAzureStorage(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut && isAzureContainerPath(r.URL.Path) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"name":"`+testAzureContainer+`"}`)
+			return
+		}
+
+		if r.Method == http.MethodPut && r.URL.Path == "/"+testAzureContainer+"/"+testAzureBlob {
+			blobPuts++
+		}
+
+		w.WriteHeader(http.StatusCreated)
+	})
+
+	soi := testAzureInput(testAzureBlob)
+	soi.FileReader = &seekStartFailReader{Reader: strings.NewReader("azure-archive-bytes")}
+	if err := azureStorage.PutObject(context.Background(), soi); err == nil {
+		t.Fatal("expected an error when rewinding the reader fails after the MD5 pass")
+	}
+
+	if blobPuts != 0 {
+		t.Errorf("blob uploads = %d, want 0 when the rewind fails", blobPuts)
+	}
+}
+
+func TestAzureBlobStoragePutObjectReaderErrorDuringMD5PassFails(t *testing.T) {
+	var blobPuts int
+	azureStorage := newTestAzureStorage(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut && isAzureContainerPath(r.URL.Path) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"name":"`+testAzureContainer+`"}`)
+			return
+		}
+
+		if r.Method == http.MethodPut && r.URL.Path == "/"+testAzureContainer+"/"+testAzureBlob {
+			blobPuts++
+		}
+
+		w.WriteHeader(http.StatusCreated)
+	})
+
+	soi := testAzureInput(testAzureBlob)
+	soi.FileReader = &failingReadSeeker{size: 12}
+	if err := azureStorage.PutObject(context.Background(), soi); err == nil {
+		t.Fatal("expected an error when the reader fails during the MD5 pass")
+	}
+
+	if blobPuts != 0 {
+		t.Errorf("blob uploads = %d, want 0 when the MD5 pass fails", blobPuts)
+	}
+
+	if soi.StorageChecksum != nil {
+		t.Errorf("StorageChecksum = %v, want nil after a failed put", *soi.StorageChecksum)
 	}
 }
 

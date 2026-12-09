@@ -201,9 +201,10 @@ func (storage *AzureBlobStorage) PresignObject(ctx context.Context, soi *storage
 	return nil
 }
 
-// PutObject puts the Version file in the specified container. The blob is uploaded with a Content-MD5 header computed
-// from its bytes so the storage service validates the stored content, and the resulting "md5:<base64>" digest is
-// recorded on soi.StorageChecksum. No custom container or blob metadata is written.
+// PutObject puts the Version file in the specified container. The MD5 digest of the blob's bytes is sent as the blob's
+// Content-MD5 property. Azure stores that property without validating the uploaded bytes against it, and
+// GetObjectChecksum reads it back for zero-egress change detection. The resulting "md5:<base64>" digest is recorded on
+// soi.StorageChecksum. No custom container or blob metadata is written.
 func (storage *AzureBlobStorage) PutObject(ctx context.Context, soi *storagetypes.StorageObjectInput) error {
 	ctr, err := storage.storageClient.Create(ctx,
 		soi.StorageConfig.AzureStorage.ResourceGroup,

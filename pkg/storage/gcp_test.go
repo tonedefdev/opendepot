@@ -231,6 +231,89 @@ func TestGoogleCloudStorageGetObjectChecksumBackendError(t *testing.T) {
 	}
 }
 
+func TestGoogleCloudStorageGetObjectChecksumDeletedBetweenAttrsAndReadWrapsErrNotFound(t *testing.T) {
+	const payload = "gcs-archive-bytes"
+	var mediaGets int
+	handler := gcsObjectHandler(payload, &mediaGets)
+	gcsStorage := newTestGCSStorage(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/"+testGCSBucket+"/"+testGCSObject {
+			writeGCSNotFound(w)
+			return
+		}
+
+		handler(w, r)
+	})
+
+	soi := testGCSInput(testGCSObject)
+	err := gcsStorage.GetObjectChecksum(context.Background(), soi)
+	if !errors.Is(err, ErrNotFound) {
+		t.Errorf("GetObjectChecksum error = %v, want wrapped ErrNotFound", err)
+	}
+
+	if soi.FileExists || soi.ObjectChecksum != nil || soi.StorageChecksum != nil {
+		t.Errorf("FileExists = %t, ObjectChecksum = %v, StorageChecksum = %v, want false and nil",
+			soi.FileExists, soi.ObjectChecksum, soi.StorageChecksum)
+	}
+}
+
+func TestGoogleCloudStorageGetObjectChecksumTruncatedBodyReturnsError(t *testing.T) {
+	const payload = "gcs-archive-bytes"
+	handler := gcsObjectHandler(payload, new(int))
+	gcsStorage := newTestGCSStorage(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/"+testGCSBucket+"/"+testGCSObject {
+			w.Header().Set("Content-Length", fmt.Sprint(len(payload)))
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, payload[:5])
+			return
+		}
+
+		handler(w, r)
+	})
+
+	soi := testGCSInput(testGCSObject)
+	err := gcsStorage.GetObjectChecksum(context.Background(), soi)
+	if err == nil {
+		t.Fatal("expected an error for a truncated object body")
+	}
+
+	if errors.Is(err, ErrNotFound) {
+		t.Errorf("truncated body should not be reported as ErrNotFound: %v", err)
+	}
+
+	if soi.FileExists || soi.ObjectChecksum != nil || soi.StorageChecksum != nil {
+		t.Errorf("FileExists = %t, ObjectChecksum = %v, StorageChecksum = %v, want false and nil",
+			soi.FileExists, soi.ObjectChecksum, soi.StorageChecksum)
+	}
+}
+
+func TestGoogleCloudStorageGetObjectChecksumMediaBackendErrorReturnsError(t *testing.T) {
+	const payload = "gcs-archive-bytes"
+	handler := gcsObjectHandler(payload, new(int))
+	gcsStorage := newTestGCSStorage(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/"+testGCSBucket+"/"+testGCSObject {
+			writeGCSForbidden(w)
+			return
+		}
+
+		handler(w, r)
+	})
+
+	soi := testGCSInput(testGCSObject)
+	err := gcsStorage.GetObjectChecksum(context.Background(), soi)
+	if err == nil {
+		t.Fatal("expected an error for a media read failure")
+	}
+
+	if errors.Is(err, ErrNotFound) {
+		t.Errorf("media read failure should not be reported as ErrNotFound: %v", err)
+	}
+
+	if soi.FileExists || soi.ObjectChecksum != nil || soi.StorageChecksum != nil {
+		t.Errorf("FileExists = %t, ObjectChecksum = %v, StorageChecksum = %v, want false and nil",
+			soi.FileExists, soi.ObjectChecksum, soi.StorageChecksum)
+	}
+}
+
 func TestGoogleCloudStorageGetObjectStreamsMedia(t *testing.T) {
 	const payload = "gcs-archive"
 	gcsStorage := newTestGCSStorage(t, func(w http.ResponseWriter, r *http.Request) {
