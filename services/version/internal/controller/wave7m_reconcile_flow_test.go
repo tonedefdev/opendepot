@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -594,6 +595,76 @@ func TestWave7MReconcileProviderMutableForceSyncOverwritesChangedArchive(t *test
 
 	if stored := wave7mStoredProviderBytes(t, overwritten); string(stored) != string(updated) {
 		t.Fatalf("stored archive = %q, want the updated bytes", stored)
+	}
+}
+
+func TestWave7MReconcileProviderImmutableNilChecksumRejectsExistingArchive(t *testing.T) {
+	stored := []byte("provider archive v1")
+	wave7mMockProviderUpstream(t, []byte("provider archive v2"))
+	immutable := true
+	version := wave7mImmutableProviderVersion("null-immutable-nil-status-3-2-4", t.TempDir(), &immutable)
+	fileName := "terraform-provider-null-nil-status.zip"
+	version.Spec.FileName = &fileName
+
+	filePath, err := getVersionFilePath(version)
+	if err != nil {
+		t.Fatalf("getVersionFilePath: %v", err)
+	}
+
+	if err := os.MkdirAll(filepath.Dir(*filePath), 0o755); err != nil {
+		t.Fatalf("create storage directory: %v", err)
+	}
+
+	if err := os.WriteFile(*filePath, stored, 0o600); err != nil {
+		t.Fatalf("seed stored provider archive: %v", err)
+	}
+
+	reconciler := wave7mProviderFlowReconciler(t, version)
+	_, err = reconciler.Reconcile(context.Background(), wave6KRequest(version.Name))
+	if err == nil || !strings.Contains(err.Error(), "marked immutable") {
+		t.Fatalf("Reconcile error = %v, want an immutable rejection", err)
+	}
+
+	rejected := wave7mGetVersion(t, reconciler, version.Name)
+	if rejected.Status.Synced {
+		t.Fatal("Synced = true after an immutable rejection, want false")
+	}
+
+	if got := wave7mStoredProviderBytes(t, rejected); string(got) != string(stored) {
+		t.Fatalf("stored archive = %q, want the existing bytes left untouched", got)
+	}
+}
+
+func TestWave7MFetchProviderArchiveRejectsEmptyShasum(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("TMPDIR", tmpDir)
+
+	wave7mMockProviderUpstream(t, []byte("provider archive v1"))
+	originalLookup := lookupProviderDownload
+	lookupProviderDownload = func(_ context.Context, _, _, _, _, _, _ string) (*registry.ProviderDownload, error) {
+		return &registry.ProviderDownload{
+			DownloadURL: "https://providers.test/terraform-provider-null.zip",
+			Filename:    "terraform-provider-null.zip",
+		}, nil
+	}
+	t.Cleanup(func() { lookupProviderDownload = originalLookup })
+
+	immutable := true
+	version := wave7mImmutableProviderVersion("null-empty-shasum-3-2-4", t.TempDir(), &immutable)
+	reconciler := wave7mProviderFlowReconciler(t, version)
+
+	_, _, _, _, err := reconciler.fetchProviderArchive(context.Background(), version)
+	if err == nil || !strings.Contains(err.Error(), "missing required shasum") {
+		t.Fatalf("fetchProviderArchive error = %v, want a missing shasum rejection", err)
+	}
+
+	leftovers, err := os.ReadDir(tmpDir)
+	if err != nil {
+		t.Fatalf("read temp directory: %v", err)
+	}
+
+	if len(leftovers) != 0 {
+		t.Fatalf("temp directory has %d leftover file(s) after rejection, want none", len(leftovers))
 	}
 }
 

@@ -583,19 +583,49 @@ func (r *VersionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		// stays false and the re-upload check below handles it. It is not fatal.
 		r.Log.V(5).Info("storage get complete", "version", version.Name, "fileExists", soi.FileExists)
 	} else {
-		if !hasArtifact {
-			version.Status.Synced = false
-			version.Status.SyncStatus = "No artifact bytes available for upload yet"
-			_ = r.Status().Update(ctx, version)
-			return ctrl.Result{RequeueAfter: 10 * time.Second}, nil
+		if versionImmutable(version) {
+			// An immutable Version without a recorded checksum can still have an archive in storage from an
+			// earlier attempt that never reached the status update. Never overwrite that object unless it
+			// already matches the archive that was just fetched.
+			soi.Method = types.Get
+			if err = r.InitStorageFactory(ctx, soi); err != nil && !errors.Is(err, storage.ErrNotFound) {
+				return ctrl.Result{}, err
+			}
+
+			if soi.FileExists {
+				if soi.ObjectChecksum == nil || archiveChecksum == nil || *soi.ObjectChecksum != *archiveChecksum {
+					existingChecksum := ""
+					if soi.ObjectChecksum != nil {
+						existingChecksum = *soi.ObjectChecksum
+					}
+
+					statusMsg := fmt.Errorf("version is marked immutable: existing storage object checksum doesn't match archive checksum: got '%s'", existingChecksum)
+					if err := r.persistSyncStatus(ctx, req, false, statusMsg.Error()); err != nil {
+						r.Log.Error(err, "Failed to persist sync status", "version", version.Name)
+					}
+
+					return ctrl.Result{}, statusMsg
+				}
+
+				r.Log.V(5).Info("immutable storage object matches archive checksum; skipping upload", "version", version.Name)
+			}
 		}
 
-		r.Log.V(5).Info("no status checksum; uploading artifact", "version", version.Name)
-		soi.Method = types.Put
-		if err = r.InitStorageFactory(ctx, soi); err != nil {
-			return ctrl.Result{}, err
+		if !soi.FileExists {
+			if !hasArtifact {
+				version.Status.Synced = false
+				version.Status.SyncStatus = "No artifact bytes available for upload yet"
+				_ = r.Status().Update(ctx, version)
+				return ctrl.Result{RequeueAfter: 10 * time.Second}, nil
+			}
+
+			r.Log.V(5).Info("no status checksum; uploading artifact", "version", version.Name)
+			soi.Method = types.Put
+			if err = r.InitStorageFactory(ctx, soi); err != nil {
+				return ctrl.Result{}, err
+			}
+			r.Log.V(5).Info("initial storage put complete", "version", version.Name)
 		}
-		r.Log.V(5).Info("initial storage put complete", "version", version.Name)
 	}
 
 	if !soi.FileExists || (soi.ObjectChecksum != nil && version.Status.Checksum != nil && *soi.ObjectChecksum != *version.Status.Checksum) ||
@@ -1775,15 +1805,20 @@ func (r *VersionReconciler) fetchProviderArchive(ctx context.Context, version *o
 		return "", func() {}, nil, nil, err
 	}
 
-	// Validate the downloaded archive against the registry-provided SHA256.
-	if download.Shasum != "" {
-		if checksumHex != strings.ToLower(download.Shasum) {
-			cleanupFn()
-			return "", func() {}, nil, nil, fmt.Errorf("checksum mismatch for provider archive %s: registry expected %s, got %s",
-				download.Filename, download.Shasum, checksumHex)
-		}
-		r.Log.V(5).Info("provider archive checksum verified", "version", version.Name, "sha256", checksumHex)
+	// Validate the downloaded archive against the registry-provided SHA256. An empty shasum is rejected
+	// rather than skipped so an archive can never be stored without upstream verification.
+	if download.Shasum == "" {
+		cleanupFn()
+		return "", func() {}, nil, nil, fmt.Errorf("provider download metadata for %s missing required shasum", download.Filename)
 	}
+
+	if checksumHex != strings.ToLower(download.Shasum) {
+		cleanupFn()
+		return "", func() {}, nil, nil, fmt.Errorf("checksum mismatch for provider archive %s: registry expected %s, got %s",
+			download.Filename, download.Shasum, checksumHex)
+	}
+
+	r.Log.V(5).Info("provider archive checksum verified", "version", version.Name, "sha256", checksumHex)
 
 	// Re-encode the hex SHA-256 as base64 for storage (matches the existing format).
 	checksumBytes, _ := hex.DecodeString(checksumHex)

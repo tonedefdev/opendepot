@@ -2,6 +2,8 @@ package storage
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -29,16 +31,17 @@ func (gcs *GoogleCloudStorage) NewClient(ctx context.Context) error {
 	return nil
 }
 
-// GetObjectChecksum retrieves the object metadata from GCS to get the SHA256 checksum stored in object metadata.
-// If the object is found, it sets the soi receiver's field 'ObjectChecksum' and 'FileExists'.
-// If the object cannot be found the function returns an error.
+// GetObjectChecksum streams the object from GCS and computes the base64 encoded SHA256 checksum of its bytes.
+// If the object is found, it sets the soi receiver's field 'ObjectChecksum' and 'FileExists'. The checksum is never
+// read from object metadata because metadata is writable by anyone with write access to the bucket.
+// If the object cannot be found the function returns an error wrapping ErrNotFound.
 func (gcs *GoogleCloudStorage) GetObjectChecksum(ctx context.Context, soi *storagetypes.StorageObjectInput) error {
 	bucketName := soi.StorageConfig.GCS.Bucket
 	objectName := *soi.FilePath
 
 	bucket := gcs.client.Bucket(bucketName)
-	obj := bucket.Object(objectName)
-	attrs, err := obj.Attrs(ctx)
+	obj := bucket.Object(objectName).ReadCompressed(true)
+	reader, err := obj.NewReader(ctx)
 	if err != nil {
 		var apiErr *googleapi.Error
 		if errors.Is(err, storage.ErrObjectNotExist) || (errors.As(err, &apiErr) && apiErr.Code == http.StatusNotFound) {
@@ -46,11 +49,15 @@ func (gcs *GoogleCloudStorage) GetObjectChecksum(ctx context.Context, soi *stora
 		}
 		return err
 	}
+	defer reader.Close()
 
-	// Retrieve checksum from object metadata
-	if checksum, exists := attrs.Metadata["sha256-checksum"]; exists {
-		soi.ObjectChecksum = &checksum
+	h := sha256.New()
+	if _, err := io.Copy(h, reader); err != nil {
+		return err
 	}
+
+	checksum := base64.StdEncoding.EncodeToString(h.Sum(nil))
+	soi.ObjectChecksum = &checksum
 	soi.FileExists = true
 	return nil
 }

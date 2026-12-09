@@ -2,6 +2,8 @@ package storage
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"io"
 	"net/http"
@@ -75,15 +77,17 @@ func TestGoogleCloudStorageNewClientUsesEmulator(t *testing.T) {
 	}
 }
 
-func TestGoogleCloudStorageGetObjectChecksumFound(t *testing.T) {
+func TestGoogleCloudStorageGetObjectChecksumHashesObjectBytes(t *testing.T) {
+	const payload = "gcs-archive-bytes"
+	const forgedChecksum = "forged-checksum"
 	gcsStorage := newTestGCSStorage(t, func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasSuffix(r.URL.Path, "/b/"+testGCSBucket+"/o/"+testGCSObject) {
+		if r.URL.Path != "/"+testGCSBucket+"/"+testGCSObject {
 			writeGCSNotFound(w)
 			return
 		}
 
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"name":"`+testGCSObject+`","metadata":{"sha256-checksum":"abc123"}}`)
+		w.Header().Set("X-Goog-Meta-Sha256-Checksum", forgedChecksum)
+		_, _ = io.WriteString(w, payload)
 	})
 
 	soi := testGCSInput(testGCSObject)
@@ -91,32 +95,14 @@ func TestGoogleCloudStorageGetObjectChecksumFound(t *testing.T) {
 		t.Fatalf("GetObjectChecksum returned error: %v", err)
 	}
 
-	if soi.ObjectChecksum == nil || *soi.ObjectChecksum != "abc123" {
-		t.Errorf("ObjectChecksum = %v, want abc123", soi.ObjectChecksum)
+	sum := sha256.Sum256([]byte(payload))
+	want := base64.StdEncoding.EncodeToString(sum[:])
+	if soi.ObjectChecksum == nil || *soi.ObjectChecksum != want {
+		t.Errorf("ObjectChecksum = %v, want the SHA-256 of the object bytes %s", soi.ObjectChecksum, want)
 	}
 
 	if !soi.FileExists {
 		t.Error("expected FileExists to be true")
-	}
-}
-
-func TestGoogleCloudStorageGetObjectChecksumWithoutMetadata(t *testing.T) {
-	gcsStorage := newTestGCSStorage(t, func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"name":"`+testGCSObject+`"}`)
-	})
-
-	soi := testGCSInput(testGCSObject)
-	if err := gcsStorage.GetObjectChecksum(context.Background(), soi); err != nil {
-		t.Fatalf("GetObjectChecksum returned error: %v", err)
-	}
-
-	if soi.ObjectChecksum != nil {
-		t.Errorf("ObjectChecksum = %q, want nil", *soi.ObjectChecksum)
-	}
-
-	if !soi.FileExists {
-		t.Error("expected FileExists to be true when the object exists")
 	}
 }
 
