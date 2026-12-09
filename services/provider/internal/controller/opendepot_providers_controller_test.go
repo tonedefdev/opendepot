@@ -301,5 +301,59 @@ var _ = Describe("Provider Controller", func() {
 			Expect(remainingList.Items).To(HaveLen(1))
 			Expect(remainingList.Items[0].Name).To(Equal("orphan-cleanup-provider-1-0-0-linux-amd64"))
 		})
+
+		It("propagates the provider immutable flag to generated Version CRs on create and update", func() {
+			providerName := "immutable-propagation-provider"
+			upstreamRegistry := opendepotv1alpha1.TerraformRegistryHost
+			namespacedName := types.NamespacedName{Name: providerName, Namespace: testNamespace}
+			versionName := "immutable-propagation-provider-1-0-0-linux-amd64"
+			immutable := true
+
+			provider := &opendepotv1alpha1.Provider{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      providerName,
+					Namespace: testNamespace,
+				},
+				Spec: opendepotv1alpha1.ProviderSpec{
+					ProviderConfig: opendepotv1alpha1.ProviderConfig{
+						UpstreamRegistry: &upstreamRegistry,
+						OperatingSystems: []string{"linux"},
+						Architectures:    []string{"amd64"},
+						Immutable:        &immutable,
+					},
+					Versions: []opendepotv1alpha1.ProviderVersion{
+						{Version: "1.0.0"},
+					},
+				},
+			}
+			Expect(k8sClient.Create(ctx, provider)).To(Succeed())
+			DeferCleanup(func() {
+				_ = k8sClient.Delete(ctx, provider)
+			})
+
+			_, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: namespacedName})
+			Expect(err).NotTo(HaveOccurred())
+
+			created := &opendepotv1alpha1.Version{}
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: versionName, Namespace: testNamespace}, created)).To(Succeed())
+			Expect(created.Spec.ProviderConfigRef).NotTo(BeNil())
+			Expect(created.Spec.ProviderConfigRef.Immutable).NotTo(BeNil())
+			Expect(*created.Spec.ProviderConfigRef.Immutable).To(BeTrue())
+
+			current := &opendepotv1alpha1.Provider{}
+			Expect(k8sClient.Get(ctx, namespacedName, current)).To(Succeed())
+			mutable := false
+			current.Spec.ProviderConfig.Immutable = &mutable
+			Expect(k8sClient.Update(ctx, current)).To(Succeed())
+
+			_, err = reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: namespacedName})
+			Expect(err).NotTo(HaveOccurred())
+
+			updatedVersion := &opendepotv1alpha1.Version{}
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: versionName, Namespace: testNamespace}, updatedVersion)).To(Succeed())
+			Expect(updatedVersion.Spec.ProviderConfigRef).NotTo(BeNil())
+			Expect(updatedVersion.Spec.ProviderConfigRef.Immutable).NotTo(BeNil())
+			Expect(*updatedVersion.Spec.ProviderConfigRef.Immutable).To(BeFalse())
+		})
 	})
 })

@@ -271,9 +271,10 @@ func (r *VersionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 			existingFilePath, pathErr := getVersionFilePath(version)
 			if pathErr == nil {
 				earlySoi := &types.StorageObjectInput{
-					Method:   types.Get,
-					FilePath: existingFilePath,
-					Version:  version,
+					Method:                  types.Get,
+					FilePath:                existingFilePath,
+					ExpectedStorageChecksum: version.Status.StorageChecksum,
+					Version:                 version,
 				}
 
 				if checkErr := r.InitStorageFactory(ctx, earlySoi); checkErr == nil &&
@@ -422,9 +423,10 @@ func (r *VersionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 			existingFilePath, pathErr := getVersionFilePath(version)
 			if pathErr == nil {
 				earlySoi := &types.StorageObjectInput{
-					Method:   types.Get,
-					FilePath: existingFilePath,
-					Version:  version,
+					Method:                  types.Get,
+					FilePath:                existingFilePath,
+					ExpectedStorageChecksum: version.Status.StorageChecksum,
+					Version:                 version,
 				}
 
 				if checkErr := r.InitStorageFactory(ctx, earlySoi); checkErr == nil &&
@@ -491,6 +493,19 @@ func (r *VersionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		archiveChecksum = checksum
 		providerTmpPath = tmpPath
 
+		if versionImmutable(version) &&
+			version.Status.Checksum != nil &&
+			archiveChecksum != nil &&
+			*version.Status.Checksum != *archiveChecksum {
+
+			statusMsg := fmt.Errorf("version is marked immutable: archive checksum doesn't match existing checksum: got '%s'", *archiveChecksum)
+			if err := r.persistSyncStatus(ctx, req, false, statusMsg.Error()); err != nil {
+				r.Log.Error(err, "Failed to persist sync status", "version", version.Name)
+			}
+
+			return ctrl.Result{}, statusMsg
+		}
+
 		// Extract the reduced provider schema once per provider version. Failures are
 		// non-fatal: modules that depend on this provider simply fall back to best-effort
 		// output type inference. The outcome is still recorded in ProviderSchemaStatus so
@@ -548,10 +563,11 @@ func (r *VersionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	hasArtifact := len(fileBytes) > 0 || providerFile != nil
 
 	soi := &types.StorageObjectInput{
-		ArchiveChecksum: archiveChecksum,
-		FileBytes:       fileBytes,
-		FilePath:        filePath,
-		Version:         version,
+		ArchiveChecksum:         archiveChecksum,
+		ExpectedStorageChecksum: version.Status.StorageChecksum,
+		FileBytes:               fileBytes,
+		FilePath:                filePath,
+		Version:                 version,
 	}
 
 	if providerFile != nil {
@@ -570,22 +586,53 @@ func (r *VersionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		// stays false and the re-upload check below handles it. It is not fatal.
 		r.Log.V(5).Info("storage get complete", "version", version.Name, "fileExists", soi.FileExists)
 	} else {
-		if !hasArtifact {
-			version.Status.Synced = false
-			version.Status.SyncStatus = "No artifact bytes available for upload yet"
-			_ = r.Status().Update(ctx, version)
-			return ctrl.Result{RequeueAfter: 10 * time.Second}, nil
+		if versionImmutable(version) {
+			// An immutable Version without a recorded checksum can still have an archive in storage from an
+			// earlier attempt that never reached the status update. Never overwrite that object unless it
+			// already matches the archive that was just fetched.
+			soi.Method = types.Get
+			if err = r.InitStorageFactory(ctx, soi); err != nil && !errors.Is(err, storage.ErrNotFound) {
+				return ctrl.Result{}, err
+			}
+
+			if soi.FileExists {
+				if soi.ObjectChecksum == nil || archiveChecksum == nil || *soi.ObjectChecksum != *archiveChecksum {
+					existingChecksum := "missing"
+					if soi.ObjectChecksum != nil {
+						existingChecksum = *soi.ObjectChecksum
+					}
+
+					statusMsg := fmt.Errorf("version is marked immutable: existing storage object checksum doesn't match archive checksum: got '%s'", existingChecksum)
+					if err := r.persistSyncStatus(ctx, req, false, statusMsg.Error()); err != nil {
+						r.Log.Error(err, "Failed to persist sync status", "version", version.Name)
+					}
+
+					return ctrl.Result{}, statusMsg
+				}
+
+				r.Log.V(5).Info("immutable storage object matches archive checksum; skipping upload", "version", version.Name)
+			}
 		}
 
-		r.Log.V(5).Info("no status checksum; uploading artifact", "version", version.Name)
-		soi.Method = types.Put
-		if err = r.InitStorageFactory(ctx, soi); err != nil {
-			return ctrl.Result{}, err
+		if !soi.FileExists {
+			if !hasArtifact {
+				version.Status.Synced = false
+				version.Status.SyncStatus = "No artifact bytes available for upload yet"
+				_ = r.Status().Update(ctx, version)
+				return ctrl.Result{RequeueAfter: 10 * time.Second}, nil
+			}
+
+			r.Log.V(5).Info("no status checksum; uploading artifact", "version", version.Name)
+			soi.Method = types.Put
+			if err = r.InitStorageFactory(ctx, soi); err != nil {
+				return ctrl.Result{}, err
+			}
+			r.Log.V(5).Info("initial storage put complete", "version", version.Name)
 		}
-		r.Log.V(5).Info("initial storage put complete", "version", version.Name)
 	}
 
-	if !soi.FileExists || (soi.ObjectChecksum != nil && version.Status.Checksum != nil && *soi.ObjectChecksum != *version.Status.Checksum) {
+	if !soi.FileExists || soi.ObjectChecksum == nil || (version.Status.Checksum != nil && *soi.ObjectChecksum != *version.Status.Checksum) ||
+		(providerFile != nil && soi.ObjectChecksum != nil && archiveChecksum != nil && *soi.ObjectChecksum != *archiveChecksum) {
 		if !hasArtifact {
 			version.Status.Synced = false
 			version.Status.SyncStatus = "Artifact missing in storage and no bytes available to reconcile"
@@ -813,6 +860,10 @@ func (r *VersionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		currentVersion.Status.Synced = true
 		if archiveChecksum != nil {
 			currentVersion.Status.Checksum = archiveChecksum
+		}
+
+		if soi.StorageChecksum != nil {
+			currentVersion.Status.StorageChecksum = soi.StorageChecksum
 		}
 
 		if soi.BytesWritten > 0 {
@@ -1418,6 +1469,10 @@ func versionImmutable(version *opendepotv1alpha1.Version) bool {
 		return *version.Spec.AgentSourceRef.Immutable
 	}
 
+	if version.Spec.ProviderConfigRef != nil && version.Spec.ProviderConfigRef.Immutable != nil {
+		return *version.Spec.ProviderConfigRef.Immutable
+	}
+
 	return false
 }
 
@@ -1750,6 +1805,11 @@ func (r *VersionReconciler) fetchProviderArchive(ctx context.Context, version *o
 		return "", func() {}, nil, nil, err
 	}
 
+	// An empty shasum is rejected before the download so an unverifiable archive is never fetched or stored.
+	if download.Shasum == "" {
+		return "", func() {}, nil, nil, fmt.Errorf("provider download metadata for %s missing required shasum", download.Filename)
+	}
+
 	r.Log.V(5).Info("provider download resolved; streaming archive", "version", version.Name, "upstreamRegistry", upstreamRegistry, "filename", download.Filename)
 
 	tmpPath, checksumHex, cleanupFn, err := httpStreamToFile(ctx, download.DownloadURL)
@@ -1758,14 +1818,13 @@ func (r *VersionReconciler) fetchProviderArchive(ctx context.Context, version *o
 	}
 
 	// Validate the downloaded archive against the registry-provided SHA256.
-	if download.Shasum != "" {
-		if checksumHex != strings.ToLower(download.Shasum) {
-			cleanupFn()
-			return "", func() {}, nil, nil, fmt.Errorf("checksum mismatch for provider archive %s: registry expected %s, got %s",
-				download.Filename, download.Shasum, checksumHex)
-		}
-		r.Log.V(5).Info("provider archive checksum verified", "version", version.Name, "sha256", checksumHex)
+	if checksumHex != strings.ToLower(download.Shasum) {
+		cleanupFn()
+		return "", func() {}, nil, nil, fmt.Errorf("checksum mismatch for provider archive %s: registry expected %s, got %s",
+			download.Filename, download.Shasum, checksumHex)
 	}
+
+	r.Log.V(5).Info("provider archive checksum verified", "version", version.Name, "sha256", checksumHex)
 
 	// Re-encode the hex SHA-256 as base64 for storage (matches the existing format).
 	checksumBytes, _ := hex.DecodeString(checksumHex)

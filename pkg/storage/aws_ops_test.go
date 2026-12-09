@@ -139,9 +139,14 @@ func TestAmazonS3GetObjectChecksumFound(t *testing.T) {
 	}
 }
 
-func TestAmazonS3GetObjectChecksumWithoutHeaderLeavesFileMissing(t *testing.T) {
-	s3Storage := newTestS3Storage(t, func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, "no-checksum")
+func TestAmazonS3GetObjectChecksumWithoutHeaderMarksFileExists(t *testing.T) {
+	s3Storage := newTestS3Storage(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodHead || r.URL.Path != "/"+testS3Bucket+"/"+testS3Key {
+			http.Error(w, "unexpected request", http.StatusTeapot)
+			return
+		}
+
+		w.WriteHeader(http.StatusOK)
 	})
 
 	soi := testS3Input(testS3Key)
@@ -149,8 +154,8 @@ func TestAmazonS3GetObjectChecksumWithoutHeaderLeavesFileMissing(t *testing.T) {
 		t.Fatalf("GetObjectChecksum returned error: %v", err)
 	}
 
-	if soi.FileExists {
-		t.Error("expected FileExists to remain false when no checksum is returned")
+	if !soi.FileExists {
+		t.Error("expected FileExists to be true when the object exists without a checksum")
 	}
 
 	if soi.ObjectChecksum != nil {
@@ -160,14 +165,17 @@ func TestAmazonS3GetObjectChecksumWithoutHeaderLeavesFileMissing(t *testing.T) {
 
 func TestAmazonS3GetObjectChecksumNotFoundWrapsErrNotFound(t *testing.T) {
 	s3Storage := newTestS3Storage(t, func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/xml")
 		w.WriteHeader(http.StatusNotFound)
-		_, _ = io.WriteString(w, testS3NoSuchKeyXML)
 	})
 
-	err := s3Storage.GetObjectChecksum(context.Background(), testS3Input(testS3Key))
+	soi := testS3Input(testS3Key)
+	err := s3Storage.GetObjectChecksum(context.Background(), soi)
 	if !errors.Is(err, ErrNotFound) {
 		t.Errorf("GetObjectChecksum error = %v, want wrapped ErrNotFound", err)
+	}
+
+	if soi.FileExists {
+		t.Error("expected FileExists to remain false when the object is missing")
 	}
 }
 

@@ -35,6 +35,13 @@ type StorageObjectInput struct {
 	FilePath *string
 	// The sha256 checksum of the object from the storage system as a base64 encoded string.
 	ObjectChecksum *string
+	// ExpectedStorageChecksum is the backend-native digest recorded on the Version's status when the object was
+	// uploaded (Version.Status.StorageChecksum). It is paired with Version.Status.Checksum for zero-egress verification:
+	// when the backend reports a matching digest the object bytes are not downloaded. Optional on Get.
+	ExpectedStorageChecksum *string
+	// StorageChecksum is the backend-native server-verified digest computed by PutObject or returned by
+	// GetObjectChecksum, e.g. "crc32c:<base64>" for GCS or "md5:<base64>" for Azure Blob Storage.
+	StorageChecksum *string
 	// PresignedURL is the time-limited pre-signed URL set by PresignObject.
 	// Nil when the backend does not support pre-signed URLs.
 	PresignedURL *string

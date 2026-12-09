@@ -130,6 +130,27 @@ func TestVersionImmutable(t *testing.T) {
 			},
 			want: false,
 		},
+		{
+			name: "provider immutable",
+			version: opendepotv1alpha1.VersionSpec{
+				ProviderConfigRef: &opendepotv1alpha1.ProviderConfig{Immutable: &trueVal},
+			},
+			want: true,
+		},
+		{
+			name: "provider explicitly mutable",
+			version: opendepotv1alpha1.VersionSpec{
+				ProviderConfigRef: &opendepotv1alpha1.ProviderConfig{Immutable: &falseVal},
+			},
+			want: false,
+		},
+		{
+			name: "provider unset is mutable",
+			version: opendepotv1alpha1.VersionSpec{
+				ProviderConfigRef: &opendepotv1alpha1.ProviderConfig{},
+			},
+			want: false,
+		},
 	}
 
 	for _, tt := range tests {

@@ -101,6 +101,9 @@ type ProviderDefaults struct {
 	// overrides the top-level global versionHistoryLimit.
 	// +kubebuilder:validation:Minimum=0
 	VersionHistoryLimit *int `json:"versionHistoryLimit,omitempty"`
+	// When true, enforces that the ChecksumSHA256 of the archive always matches the value stored in this field
+	// and in any destination storage config.
+	Immutable *bool `json:"immutable,omitempty"`
 }
 
 // DepotStatus defines the observed state of Depot.
@@ -277,6 +280,9 @@ type ProviderConfig struct {
 	StorageConfig *StorageConfig `json:"storageConfig,omitempty"`
 	// The version history limit for the provider.
 	VersionHistoryLimit *int `json:"versionHistoryLimit,omitempty"`
+	// When true, enforces that the ChecksumSHA256 of the archive always matches the value stored in this field
+	// and in any destination storage config.
+	Immutable *bool `json:"immutable,omitempty"`
 	// A comma-separated list of version constraints such as
 	// '1.2.1' or '>= 1.0.0, < 2.0.0' or '~> 1.0.0'. This field is only
 	// respected by the Depot controller.
@@ -1172,6 +1178,12 @@ type VersionSpec struct {
 type VersionStatus struct {
 	// The SHA256 checksum of the module as a base64 encoded string.
 	Checksum *string `json:"checksum,omitempty"`
+	// StorageChecksum is the storage backend's native server-verified digest recorded on upload
+	// (e.g., "crc32c:<base64>" for GCS or "md5:<base64>" for Azure Blob Storage). Used as an extra
+	// zero-egress check to verify the stored object has not been replaced in the bucket while
+	// preserving Checksum (SHA-256) as the primary checksum.
+	// +optional
+	StorageChecksum *string `json:"storageChecksum,omitempty"`
 	// A flag that determines whether the Version has been successfully reconciled.
 	Synced bool `json:"synced"`
 	// The Version's reconciliation status.

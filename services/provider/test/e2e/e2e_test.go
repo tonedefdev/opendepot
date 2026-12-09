@@ -1158,3 +1158,158 @@ spec:
 		}, 60*time.Second, 3*time.Second).Should(Succeed())
 	})
 })
+
+var _ = Describe("Provider Immutability", Ordered, func() {
+	const (
+		immNamespace = "opendepot-system"
+		// metadata.name must differ from the main suite's Provider "null".
+		immProviderName = "null-immutable"
+		// providerConfig.name must be a real upstream provider; the Version CR name is derived from it.
+		immUpstreamName = "null"
+		immStoragePath  = "/data/modules"
+		immVersion      = "3.2.2"
+		immVersionName  = "null-3-2-2-linux-amd64"
+		// A base64-encoded 32-byte value that cannot match the real archive SHA-256.
+		immTamperedChecksum = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	)
+
+	// storedArchiveSHA256 returns the hex SHA-256 of the archive stored under immStoragePath on the Kind node
+	// hostPath that backs the version-controller's modules volume. The distroless image has no shell, so the
+	// bytes are read from the node instead of the pod.
+	storedArchiveSHA256 := func(fileName string) string {
+		nodeOutput, err := exec.Command("kubectl", "get", "nodes", "-o", "jsonpath={.items[0].metadata.name}").Output()
+		Expect(err).NotTo(HaveOccurred(), "Failed to resolve the Kind node name")
+
+		archivePath := filepath.Join(immStoragePath, immUpstreamName, fileName)
+		archiveBytes, err := exec.Command("docker", "exec", strings.TrimSpace(string(nodeOutput)), "cat", archivePath).Output()
+		Expect(err).NotTo(HaveOccurred(), "Failed to read stored archive %s", archivePath)
+
+		digest := sha256.Sum256(archiveBytes)
+		return hex.EncodeToString(digest[:])
+	}
+
+	BeforeAll(func() {
+		By("applying the null-immutable Provider CR with providerConfig.immutable: true")
+		providerYAML := fmt.Sprintf(`
+apiVersion: opendepot.defdev.io/v1alpha1
+kind: Provider
+metadata:
+  name: "%s"
+  namespace: %s
+spec:
+  providerConfig:
+    name: "%s"
+    operatingSystems:
+      - linux
+    architectures:
+      - amd64
+    immutable: true
+    storageConfig:
+      fileSystem:
+        directoryPath: %s
+  versions:
+    - version: "%s"
+`, immProviderName, immNamespace, immUpstreamName, immStoragePath, immVersion)
+
+		providerFile := filepath.Join(GinkgoT().TempDir(), "immutable-provider.yaml")
+		Expect(os.WriteFile(providerFile, []byte(providerYAML), 0600)).To(Succeed())
+		cmd := exec.Command("kubectl", "apply", "-f", providerFile)
+		_, err := utils.Run(cmd)
+		Expect(err).NotTo(HaveOccurred(), "Failed to apply immutable Provider CR")
+	})
+
+	AfterAll(func() {
+		cmd := exec.Command("kubectl", "delete", "provider", immProviderName,
+			"-n", immNamespace, "--ignore-not-found",
+		)
+		_, _ = utils.Run(cmd)
+
+		cmd = exec.Command("kubectl", "delete", "version", immVersionName,
+			"-n", immNamespace, "--ignore-not-found",
+		)
+		_, _ = utils.Run(cmd)
+	})
+
+	It("should sync the immutable provider Version", func() {
+		By("waiting for the Version CR to report synced with a checksum")
+		Eventually(func(g Gomega) {
+			cmd := exec.Command("kubectl", "get", "version", immVersionName,
+				"-n", immNamespace,
+				"-o", `jsonpath={.status.synced},{.status.checksum}`,
+			)
+			output, err := utils.Run(cmd)
+			g.Expect(err).NotTo(HaveOccurred())
+			parts := strings.SplitN(output, ",", 2)
+			g.Expect(parts).To(HaveLen(2))
+			g.Expect(parts[0]).To(Equal("true"), "Version not synced yet: %s", output)
+			g.Expect(parts[1]).NotTo(BeEmpty(), "status.checksum not yet set: %s", output)
+		}, 10*time.Minute, 5*time.Second).Should(Succeed())
+	})
+
+	It("should propagate immutable to the Version providerConfigRef", func() {
+		cmd := exec.Command("kubectl", "get", "version", immVersionName,
+			"-n", immNamespace,
+			"-o", `jsonpath={.spec.providerConfigRef.immutable}`,
+		)
+		output, err := utils.Run(cmd)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(output).To(Equal("true"))
+	})
+
+	It("should reject a forced re-sync whose archive checksum does not match the recorded checksum", func() {
+		By("reading spec.fileName and fingerprinting the stored archive before the forced re-sync")
+		cmd := exec.Command("kubectl", "get", "version", immVersionName,
+			"-n", immNamespace,
+			"-o", `jsonpath={.spec.fileName}`,
+		)
+		output, err := utils.Run(cmd)
+		Expect(err).NotTo(HaveOccurred())
+		fileName := strings.TrimSpace(output)
+		Expect(fileName).NotTo(BeEmpty(), "spec.fileName not yet set")
+		fingerprintBefore := storedArchiveSHA256(fileName)
+
+		By("tampering with the recorded status checksum and keeping synced true")
+		statusPatch := fmt.Sprintf(`{"status":{"checksum":"%s","synced":true,"syncStatus":"Successfully synced provider"}}`,
+			immTamperedChecksum)
+		cmd = exec.Command("kubectl", "patch", "version", immVersionName,
+			"-n", immNamespace,
+			"--subresource=status", "--type=merge",
+			"-p", statusPatch,
+		)
+		_, err = utils.Run(cmd)
+		Expect(err).NotTo(HaveOccurred(), "Failed to patch Version status checksum")
+
+		By("requesting a forced re-sync")
+		cmd = exec.Command("kubectl", "patch", "version", immVersionName,
+			"-n", immNamespace,
+			"--type=merge",
+			"-p", `{"spec":{"forceSync":true}}`,
+		)
+		_, err = utils.Run(cmd)
+		Expect(err).NotTo(HaveOccurred(), "Failed to set forceSync on Version")
+
+		By("waiting for the controller to reject the immutable re-sync")
+		Eventually(func(g Gomega) {
+			cmd := exec.Command("kubectl", "get", "version", immVersionName,
+				"-n", immNamespace,
+				"-o", `jsonpath={.status.synced},{.status.syncStatus}`,
+			)
+			output, err := utils.Run(cmd)
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(output).To(ContainSubstring("false,"))
+			g.Expect(output).To(ContainSubstring("version is marked immutable"))
+		}, 5*time.Minute, 5*time.Second).Should(Succeed())
+
+		By("verifying the recorded checksum was not overwritten")
+		cmd = exec.Command("kubectl", "get", "version", immVersionName,
+			"-n", immNamespace,
+			"-o", `jsonpath={.status.checksum}`,
+		)
+		output, err = utils.Run(cmd)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(output).To(Equal(immTamperedChecksum))
+
+		By("verifying the stored archive bytes were not overwritten")
+		Expect(storedArchiveSHA256(fileName)).To(Equal(fingerprintBefore))
+	})
+})

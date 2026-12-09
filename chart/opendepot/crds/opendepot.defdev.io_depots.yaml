@@ -495,6 +495,11 @@ spec:
                               to authenticate with the Github API.
                             type: boolean
                         type: object
+                      immutable:
+                        description: |-
+                          When true, enforces that the ChecksumSHA256 of the archive always matches the value stored in this field
+                          and in any destination storage config.
+                        type: boolean
                       operatingSystems:
                         description: The OS(s) that the provider supports. Used when
                           the entry does not set any.
@@ -874,6 +879,11 @@ spec:
                             to authenticate with the Github API.
                           type: boolean
                       type: object
+                    immutable:
+                      description: |-
+                        When true, enforces that the ChecksumSHA256 of the archive always matches the value stored in this field
+                        and in any destination storage config.
+                      type: boolean
                     name:
                       description: |-
                         The name of the provider. If omitted, the name of the Provider resource

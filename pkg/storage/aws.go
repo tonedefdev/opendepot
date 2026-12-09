@@ -57,30 +57,32 @@ func (storage *AmazonS3Storage) GetObject(ctx context.Context, soi *storagetypes
 	return resp.Body, nil
 }
 
-// GetObjectChecksum retrieves the sha256 checksum directly from the object in the bucket and sets it on the soi receiver's field 'ObjectChecksum'.
-// If the key cannot be found the function sets the soi receiver's field for 'FileNotExists'.
+// GetObjectChecksum retrieves the object metadata from the bucket and sets the sha256 checksum on the soi receiver's field 'ObjectChecksum'.
+// If the object exists the function sets the soi receiver's field 'FileExists' to true, even when the object has no
+// checksum. In that case 'ObjectChecksum' is nil.
+// If the key cannot be found the function returns an error wrapping ErrNotFound.
 func (storage *AmazonS3Storage) GetObjectChecksum(ctx context.Context, soi *storagetypes.StorageObjectInput) error {
-	resp, err := storage.client.GetObject(ctx, &s3.GetObjectInput{
+	resp, err := storage.client.HeadObject(ctx, &s3.HeadObjectInput{
 		ChecksumMode: types.ChecksumModeEnabled,
 		Bucket:       &soi.StorageConfig.S3.Bucket,
 		Key:          soi.FilePath,
 	})
 
 	if err != nil {
+		var notFound *types.NotFound
 		var noSuchKey *types.NoSuchKey
 
-		if errors.As(err, &noSuchKey) {
+		if errors.As(err, &notFound) || errors.As(err, &noSuchKey) {
 			return fmt.Errorf("%w: %w", ErrNotFound, err)
 		}
 
 		return err
 	}
 
-	defer resp.Body.Close()
-
-	if resp.ChecksumSHA256 != nil {
+	soi.FileExists = true
+	soi.ObjectChecksum = nil
+	if resp.ChecksumSHA256 != nil && *resp.ChecksumSHA256 != "" {
 		soi.ObjectChecksum = resp.ChecksumSHA256
-		soi.FileExists = true
 	}
 
 	return nil

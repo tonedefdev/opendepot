@@ -967,6 +967,7 @@ The `namespace`, `upstreamRegistry`, and `sourceRepository` fields are described
 | `githubClientConfig` | `GithubClientConfig` | GitHub client settings for source scanning. Inherited from `global.providerConfig`, then `global.githubClientConfig`, when unset in a Depot. See [GithubClientConfig](#githubclientconfig). |
 | `storageConfig` | `StorageConfig` | Storage backend for the binaries. See [StorageConfig](#storageconfig). |
 | `versionHistoryLimit` | `int` | Keeps the newest N versions. The controller trims `spec.versions` to the N highest semantic versions and deletes the removed `Version` resources. Unset, `<= 0`, or greater than the number of versions keeps all versions. Falls back to `spec.global.providerConfig.versionHistoryLimit`, then `spec.global.versionHistoryLimit`. |
+| `immutable` | `bool` | When `true`, a re-sync is rejected if the archive checksum no longer matches `Version.status.checksum`. Inherited from `global.providerConfig` when unset in a Depot. See [Immutability](../configuration/immutability.md). |
 | `versionConstraints` | `string` | Comma-separated constraints such as `~> 1.0.0`. Used only by the Depot controller. |
 
 ### ProviderVersion
@@ -1030,7 +1031,7 @@ An entry value always wins. The kind-level block (`moduleConfig` or `providerCon
 | `storageConfig` | Modules, providers | Entry, `moduleConfig` or `providerConfig`, `global` |
 | `githubClientConfig` | Modules, providers | Entry, `moduleConfig` or `providerConfig`, `global` |
 | `fileFormat` | Modules | Entry, `moduleConfig` |
-| `immutable` | Modules | Entry, `moduleConfig` |
+| `immutable` | Modules, providers | Entry, `moduleConfig` or `providerConfig` |
 | `operatingSystems` | Providers | Entry, `providerConfig` |
 | `architectures` | Providers | Entry, `providerConfig` |
 
@@ -1053,6 +1054,7 @@ An entry value always wins. The kind-level block (`moduleConfig` or `providerCon
 | `githubClientConfig` | `GithubClientConfig` | Used when the entry does not set one. Falls back to `global.githubClientConfig`. |
 | `storageConfig` | `StorageConfig` | Used when the entry does not set one. Falls back to `global.storageConfig`. |
 | `versionHistoryLimit` | `int` | Used when the entry does not set one. Minimum `0`. Falls back to `global.versionHistoryLimit`. |
+| `immutable` | `bool` | Checksum enforcement for entries that do not set one. See [ProviderConfig](#providerconfig) and [Immutability](../configuration/immutability.md). |
 
 `global.moduleConfig` does not accept `name`, `namespace`, `sourceRepository`, `versionConstraints`, `provider`, `repoOwner`, or `repoUrl`. `global.providerConfig` does not accept the same identity fields, and it does not accept `upstreamRegistry`. Set `upstreamRegistry` on each `providerConfigs` entry. The API server removes unknown fields when it decodes a Depot. See [Upgrading](../upgrading.md#depot-global-defaults).
 
@@ -1261,6 +1263,7 @@ The base64 encoded definition must be at most 1,000,000 bytes. This keeps the Co
 | `binaryScan` | `BinaryScan` | Binary vulnerability scan result for this specific provider artifact. Populated only for provider `Version` resources when scanning is enabled. |
 | `sourceScan` | `SourceScan` | Scan result for this version. Contains IaC misconfigurations for module `Version` resources and `go.mod` dependency vulnerabilities for provider `Version` resources. Populated when scanning is enabled. |
 | `archiveSizeBytes` | `int64` | Compressed archive size in bytes stored in the backend. Set automatically by the version controller after a successful upload. Omitted until the archive has been synced. |
+| `storageChecksum` | `string` | Backend-native digest recorded on upload, alongside the SHA-256 `checksum`: `crc32c:<base64>` on GCS or `md5:<base64>` on Azure Blob Storage. Used as an extra zero-egress check for bucket changes. Omitted when the backend does not record a digest, and on Versions synced before this field existed. See [Storage checksum](../configuration/immutability.md#storage-verification). |
 | `readmeConfigMapRef` | `ReadmeConfigMapRef` | Reference to the ConfigMap holding this version's base64 encoded README content. Only populated for module `Version` resources when a README could be resolved from GitHub or the module archive. See [Module READMEs](../guides/operations.md#module-readmes). |
 | `definitionConfigMapRef` | `DefinitionConfigMapRef` | Reference to the ConfigMap holding this version's base64 encoded definition file. Only populated for Skill and Agent `Version` resources. See [`DefinitionConfigMapRef`](#definitionconfigmapref). |
 | `jevAssessment` | `JevAssessment` | The Jev assessment of this Version. Only populated when Jev is enabled and the source sets `jevSecretRef`. See [JevAssessment fields](#jevassessment-fields). |

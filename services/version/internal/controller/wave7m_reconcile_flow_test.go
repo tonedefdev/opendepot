@@ -2,13 +2,23 @@ package controller
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
+	"fmt"
+	"hash/crc32"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/go-logr/logr"
 	opendepotv1alpha1 "github.com/tonedefdev/opendepot/api/v1alpha1"
+	"github.com/tonedefdev/opendepot/pkg/registry"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	k8stypes "k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -91,6 +101,22 @@ func wave7mGetVersion(t *testing.T, reconciler *VersionReconciler, name string) 
 	}
 
 	return version
+}
+
+func wave7mSyncThenSetForceSync(t *testing.T, reconciler *VersionReconciler, version *opendepotv1alpha1.Version) *opendepotv1alpha1.Version {
+	t.Helper()
+
+	if _, err := reconciler.Reconcile(context.Background(), wave6KRequest(version.Name)); err != nil {
+		t.Fatalf("first Reconcile: %v", err)
+	}
+
+	current := wave7mGetVersion(t, reconciler, version.Name)
+	current.Spec.ForceSync = true
+	if err := reconciler.Update(context.Background(), current); err != nil {
+		t.Fatalf("set forceSync: %v", err)
+	}
+
+	return current
 }
 
 func TestWave7MReconcileModuleFirstSyncStoresArchive(t *testing.T) {
@@ -398,6 +424,338 @@ func TestWave7MPatchProviderResolvedRepoSkipsWithoutRepoOrProvider(t *testing.T)
 	}
 }
 
+type wave7mProviderUpstream struct {
+	body []byte
+}
+
+func wave7mMockProviderUpstream(t *testing.T, body []byte) *wave7mProviderUpstream {
+	t.Helper()
+
+	upstream := &wave7mProviderUpstream{body: body}
+	original := http.DefaultTransport
+	http.DefaultTransport = jevRoundTripper(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Host == "providers.test" {
+			return jevHTTPResponse(req, http.StatusOK, nil, upstream.body), nil
+		}
+
+		return jevHTTPResponse(req, http.StatusNotFound, nil, nil), nil
+	})
+	t.Cleanup(func() { http.DefaultTransport = original })
+
+	originalLookup := lookupProviderDownload
+	lookupProviderDownload = func(_ context.Context, _, _, _, _, _, _ string) (*registry.ProviderDownload, error) {
+		sum := sha256.Sum256(upstream.body)
+
+		return &registry.ProviderDownload{
+			DownloadURL: "https://providers.test/terraform-provider-null.zip",
+			Filename:    "terraform-provider-null.zip",
+			Shasum:      hex.EncodeToString(sum[:]),
+		}, nil
+	}
+	t.Cleanup(func() { lookupProviderDownload = originalLookup })
+
+	return upstream
+}
+
+func wave7mProviderFlowReconciler(t *testing.T, objects ...client.Object) *VersionReconciler {
+	t.Helper()
+
+	reconciler := wave7mProviderReconciler(t, objects...)
+	reconciler.APIReader = reconciler.Client
+	reconciler.downloadSem = make(chan struct{}, 1)
+
+	return reconciler
+}
+
+func wave7mImmutableProviderVersion(name, dir string, immutable *bool) *opendepotv1alpha1.Version {
+	providerName := "null"
+	version := &opendepotv1alpha1.Version{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"},
+		Spec: opendepotv1alpha1.VersionSpec{
+			Type:            opendepotv1alpha1.OpenDepotProvider,
+			Version:         "3.2.4",
+			OperatingSystem: "linux",
+			Architecture:    "arm64",
+			ProviderConfigRef: &opendepotv1alpha1.ProviderConfig{
+				Name:          &providerName,
+				Immutable:     immutable,
+				StorageConfig: wave6KFileSystemConfig(dir),
+			},
+		},
+	}
+	controllerutil.AddFinalizer(version, opendepotv1alpha1.OpenDepotFinalizer)
+
+	return version
+}
+
+func wave7mProviderChecksum(body []byte) string {
+	sum := sha256.Sum256(body)
+
+	return base64.StdEncoding.EncodeToString(sum[:])
+}
+
+func wave7mStoredProviderBytes(t *testing.T, version *opendepotv1alpha1.Version) []byte {
+	t.Helper()
+
+	filePath, err := getVersionFilePath(version)
+	if err != nil {
+		t.Fatalf("getVersionFilePath: %v", err)
+	}
+
+	stored, err := os.ReadFile(*filePath)
+	if err != nil {
+		t.Fatalf("read stored provider archive: %v", err)
+	}
+
+	return stored
+}
+
+func TestWave7MReconcileProviderImmutableFirstSyncRecordsChecksum(t *testing.T) {
+	archive := []byte("provider archive v1")
+	wave7mMockProviderUpstream(t, archive)
+	immutable := true
+	version := wave7mImmutableProviderVersion("null-immutable-first-3-2-4", t.TempDir(), &immutable)
+	reconciler := wave7mProviderFlowReconciler(t, version)
+
+	if _, err := reconciler.Reconcile(context.Background(), wave6KRequest(version.Name)); err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+
+	synced := wave7mGetVersion(t, reconciler, version.Name)
+	if !synced.Status.Synced || synced.Status.Checksum == nil || *synced.Status.Checksum != wave7mProviderChecksum(archive) {
+		t.Fatalf("synced=%v checksum=%v, want a synced immutable provider with the archive checksum", synced.Status.Synced, synced.Status.Checksum)
+	}
+}
+
+func TestWave7MReconcileProviderImmutableForceSyncRejectsChangedArchive(t *testing.T) {
+	original := []byte("provider archive v1")
+	upstream := wave7mMockProviderUpstream(t, original)
+	immutable := true
+	version := wave7mImmutableProviderVersion("null-immutable-reject-3-2-4", t.TempDir(), &immutable)
+	reconciler := wave7mProviderFlowReconciler(t, version)
+	current := wave7mSyncThenSetForceSync(t, reconciler, version)
+	originalChecksum := *current.Status.Checksum
+
+	upstream.body = []byte("provider archive v2")
+	_, err := reconciler.Reconcile(context.Background(), wave6KRequest(version.Name))
+	if err == nil || !strings.Contains(err.Error(), "version is marked immutable") {
+		t.Fatalf("Reconcile error = %v, want an immutable rejection", err)
+	}
+
+	rejected := wave7mGetVersion(t, reconciler, version.Name)
+	if rejected.Status.Synced {
+		t.Fatal("Synced = true after an immutable rejection, want false")
+	}
+
+	if rejected.Status.Checksum == nil || *rejected.Status.Checksum != originalChecksum {
+		t.Fatalf("checksum = %v, want the original checksum kept", rejected.Status.Checksum)
+	}
+
+	if stored := wave7mStoredProviderBytes(t, rejected); string(stored) != string(original) {
+		t.Fatalf("stored archive = %q, want the original bytes kept", stored)
+	}
+}
+
+func TestWave7MReconcileProviderImmutableForceSyncUnchangedArchiveSucceeds(t *testing.T) {
+	archive := []byte("provider archive v1")
+	wave7mMockProviderUpstream(t, archive)
+	immutable := true
+	version := wave7mImmutableProviderVersion("null-immutable-same-3-2-4", t.TempDir(), &immutable)
+	reconciler := wave7mProviderFlowReconciler(t, version)
+	wave7mSyncThenSetForceSync(t, reconciler, version)
+
+	if _, err := reconciler.Reconcile(context.Background(), wave6KRequest(version.Name)); err != nil {
+		t.Fatalf("forced Reconcile with unchanged archive: %v", err)
+	}
+
+	resynced := wave7mGetVersion(t, reconciler, version.Name)
+	if !resynced.Status.Synced || resynced.Status.Checksum == nil || *resynced.Status.Checksum != wave7mProviderChecksum(archive) {
+		t.Fatalf("synced=%v checksum=%v, want a synced immutable provider", resynced.Status.Synced, resynced.Status.Checksum)
+	}
+
+	if resynced.Spec.ForceSync {
+		t.Fatal("ForceSync still set after a successful sync")
+	}
+}
+
+func TestWave7MReconcileProviderMutableForceSyncOverwritesChangedArchive(t *testing.T) {
+	original := []byte("provider archive v1")
+	upstream := wave7mMockProviderUpstream(t, original)
+	immutable := false
+	version := wave7mImmutableProviderVersion("null-mutable-overwrite-3-2-4", t.TempDir(), &immutable)
+	reconciler := wave7mProviderFlowReconciler(t, version)
+	wave7mSyncThenSetForceSync(t, reconciler, version)
+
+	updated := []byte("provider archive v2")
+	upstream.body = updated
+	if _, err := reconciler.Reconcile(context.Background(), wave6KRequest(version.Name)); err != nil {
+		t.Fatalf("forced Reconcile: %v", err)
+	}
+
+	overwritten := wave7mGetVersion(t, reconciler, version.Name)
+	if overwritten.Status.Checksum == nil || *overwritten.Status.Checksum != wave7mProviderChecksum(updated) {
+		t.Fatalf("checksum = %v, want the updated archive checksum", overwritten.Status.Checksum)
+	}
+
+	if stored := wave7mStoredProviderBytes(t, overwritten); string(stored) != string(updated) {
+		t.Fatalf("stored archive = %q, want the updated bytes", stored)
+	}
+}
+
+func TestWave7MReconcileProviderImmutableNilChecksumRejectsExistingArchive(t *testing.T) {
+	stored := []byte("provider archive v1")
+	wave7mMockProviderUpstream(t, []byte("provider archive v2"))
+	immutable := true
+	version := wave7mImmutableProviderVersion("null-immutable-nil-status-3-2-4", t.TempDir(), &immutable)
+	fileName := "terraform-provider-null-nil-status.zip"
+	version.Spec.FileName = &fileName
+
+	filePath, err := getVersionFilePath(version)
+	if err != nil {
+		t.Fatalf("getVersionFilePath: %v", err)
+	}
+
+	if err := os.MkdirAll(filepath.Dir(*filePath), 0o755); err != nil {
+		t.Fatalf("create storage directory: %v", err)
+	}
+
+	if err := os.WriteFile(*filePath, stored, 0o600); err != nil {
+		t.Fatalf("seed stored provider archive: %v", err)
+	}
+
+	reconciler := wave7mProviderFlowReconciler(t, version)
+	_, err = reconciler.Reconcile(context.Background(), wave6KRequest(version.Name))
+	if err == nil || !strings.Contains(err.Error(), "marked immutable") {
+		t.Fatalf("Reconcile error = %v, want an immutable rejection", err)
+	}
+
+	rejected := wave7mGetVersion(t, reconciler, version.Name)
+	if rejected.Status.Synced {
+		t.Fatal("Synced = true after an immutable rejection, want false")
+	}
+
+	if got := wave7mStoredProviderBytes(t, rejected); string(got) != string(stored) {
+		t.Fatalf("stored archive = %q, want the existing bytes left untouched", got)
+	}
+}
+
+func wave7mFakeS3(t *testing.T, headChecksum string) *atomic.Int32 {
+	t.Helper()
+
+	puts := &atomic.Int32{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodHead:
+			if headChecksum != "" {
+				w.Header().Set("x-amz-checksum-sha256", headChecksum)
+			}
+
+			w.WriteHeader(http.StatusOK)
+		case http.MethodPut:
+			puts.Add(1)
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	t.Setenv("AWS_ENDPOINT_URL", srv.URL)
+	t.Setenv("AWS_ACCESS_KEY_ID", "test-access-key")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "test-secret-key")
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+	t.Setenv("OPENDEPOT_S3_USE_PATH_STYLE", "true")
+
+	return puts
+}
+
+func wave7mS3StorageConfig() *opendepotv1alpha1.StorageConfig {
+	return &opendepotv1alpha1.StorageConfig{
+		S3: &opendepotv1alpha1.AmazonS3Config{Bucket: "opendepot", Region: "us-east-1"},
+	}
+}
+
+func TestWave7MReconcileProviderImmutableExistingMatchingObjectSkipsPut(t *testing.T) {
+	archive := []byte("provider archive v1")
+	wave7mMockProviderUpstream(t, archive)
+	puts := wave7mFakeS3(t, wave7mProviderChecksum(archive))
+	immutable := true
+	version := wave7mImmutableProviderVersion("null-immutable-s3-match-3-2-4", t.TempDir(), &immutable)
+	version.Spec.ProviderConfigRef.StorageConfig = wave7mS3StorageConfig()
+	reconciler := wave7mProviderFlowReconciler(t, version)
+
+	if _, err := reconciler.Reconcile(context.Background(), wave6KRequest(version.Name)); err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+
+	if got := puts.Load(); got != 0 {
+		t.Fatalf("PUT count = %d, want 0 when the stored object matches the archive", got)
+	}
+
+	synced := wave7mGetVersion(t, reconciler, version.Name)
+	if !synced.Status.Synced || synced.Status.Checksum == nil || *synced.Status.Checksum != wave7mProviderChecksum(archive) {
+		t.Fatalf("synced=%v checksum=%v, want a synced immutable provider with the archive checksum", synced.Status.Synced, synced.Status.Checksum)
+	}
+}
+
+func TestWave7MReconcileProviderImmutableUnverifiableExistingObjectIsRefused(t *testing.T) {
+	archive := []byte("provider archive v1")
+	wave7mMockProviderUpstream(t, archive)
+	puts := wave7mFakeS3(t, "")
+	immutable := true
+	version := wave7mImmutableProviderVersion("null-immutable-s3-unverifiable-3-2-4", t.TempDir(), &immutable)
+	version.Spec.ProviderConfigRef.StorageConfig = wave7mS3StorageConfig()
+	reconciler := wave7mProviderFlowReconciler(t, version)
+
+	_, err := reconciler.Reconcile(context.Background(), wave6KRequest(version.Name))
+	if err == nil || !strings.Contains(err.Error(), "marked immutable") || !strings.Contains(err.Error(), "missing") {
+		t.Fatalf("Reconcile error = %v, want an immutable rejection reporting a missing checksum", err)
+	}
+
+	if got := puts.Load(); got != 0 {
+		t.Fatalf("PUT count = %d, want 0 when the stored object cannot be verified", got)
+	}
+}
+
+func wave7mAssertProviderArchiveRejected(t *testing.T, reconciler *VersionReconciler, version *opendepotv1alpha1.Version, tmpDir, wantSubstring string) {
+	t.Helper()
+
+	_, _, _, _, err := reconciler.fetchProviderArchive(context.Background(), version)
+	if err == nil || !strings.Contains(err.Error(), wantSubstring) {
+		t.Fatalf("fetchProviderArchive error = %v, want a rejection containing %q", err, wantSubstring)
+	}
+
+	leftovers, err := os.ReadDir(tmpDir)
+	if err != nil {
+		t.Fatalf("read temp directory: %v", err)
+	}
+
+	if len(leftovers) != 0 {
+		t.Fatalf("temp directory has %d leftover file(s) after rejection, want none", len(leftovers))
+	}
+}
+
+func TestWave7MFetchProviderArchiveRejectsEmptyShasum(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("TMPDIR", tmpDir)
+
+	wave7mMockProviderUpstream(t, []byte("provider archive v1"))
+	originalLookup := lookupProviderDownload
+	lookupProviderDownload = func(_ context.Context, _, _, _, _, _, _ string) (*registry.ProviderDownload, error) {
+		return &registry.ProviderDownload{
+			DownloadURL: "https://providers.test/terraform-provider-null.zip",
+			Filename:    "terraform-provider-null.zip",
+		}, nil
+	}
+	t.Cleanup(func() { lookupProviderDownload = originalLookup })
+
+	immutable := true
+	version := wave7mImmutableProviderVersion("null-empty-shasum-3-2-4", t.TempDir(), &immutable)
+	reconciler := wave7mProviderFlowReconciler(t, version)
+
+	wave7mAssertProviderArchiveRejected(t, reconciler, version, tmpDir, "missing required shasum")
+}
+
 func TestWave7MFetchModuleArchiveAuthenticatedWithoutSecretErrors(t *testing.T) {
 	version := wave6KModuleVersion("vpc-fetch-1-0-0", nil)
 	version.Spec.ModuleConfigRef.GithubClientConfig = &opendepotv1alpha1.GithubClientConfig{UseAuthenticatedClient: true}
@@ -420,5 +778,99 @@ func TestWave7MFetchModuleArchiveDownloadsTarball(t *testing.T) {
 
 	if len(archive) == 0 || checksum == nil {
 		t.Fatalf("fetchModuleArchive returned %d bytes, checksum=%v", len(archive), checksum)
+	}
+}
+
+func TestWave7MFetchProviderArchiveRejectsShasumMismatch(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("TMPDIR", tmpDir)
+
+	archive := []byte("provider archive v1")
+	wave7mMockProviderUpstream(t, archive)
+	originalLookup := lookupProviderDownload
+	lookupProviderDownload = func(_ context.Context, _, _, _, _, _, _ string) (*registry.ProviderDownload, error) {
+		sum := sha256.Sum256([]byte("different provider archive"))
+
+		return &registry.ProviderDownload{
+			DownloadURL: "https://providers.test/terraform-provider-null.zip",
+			Filename:    "terraform-provider-null.zip",
+			Shasum:      hex.EncodeToString(sum[:]),
+		}, nil
+	}
+	t.Cleanup(func() { lookupProviderDownload = originalLookup })
+
+	immutable := true
+	version := wave7mImmutableProviderVersion("null-shasum-mismatch-3-2-4", t.TempDir(), &immutable)
+	reconciler := wave7mProviderFlowReconciler(t, version)
+
+	wave7mAssertProviderArchiveRejected(t, reconciler, version, tmpDir, "checksum mismatch")
+}
+
+func TestWave7MReconcileProviderImmutableNilStatusStorageErrorFailsWithoutPut(t *testing.T) {
+	archive := []byte("provider archive v1")
+	wave7mMockProviderUpstream(t, archive)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("AWS_ENDPOINT_URL", srv.URL)
+	t.Setenv("AWS_ACCESS_KEY_ID", "test-access-key")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "test-secret-key")
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+	t.Setenv("OPENDEPOT_S3_USE_PATH_STYLE", "true")
+
+	immutable := true
+	version := wave7mImmutableProviderVersion("null-immutable-storage-error-3-2-4", t.TempDir(), &immutable)
+	version.Spec.ProviderConfigRef.StorageConfig = wave7mS3StorageConfig()
+	reconciler := wave7mProviderFlowReconciler(t, version)
+
+	_, err := reconciler.Reconcile(context.Background(), wave6KRequest(version.Name))
+	if err == nil {
+		t.Fatal("Reconcile succeeded despite a non-NotFound storage error on the nil-status immutable pre-check")
+	}
+
+	if strings.Contains(err.Error(), "marked immutable") {
+		t.Fatalf("Reconcile error = %v, want the storage error surfaced rather than an immutable rejection", err)
+	}
+
+	if synced := wave7mGetVersion(t, reconciler, version.Name); synced.Status.Synced {
+		t.Fatal("Synced = true after a storage pre-check failure, want false")
+	}
+}
+
+func TestWave7MReconcileProviderPersistsStorageChecksumFromGCSPut(t *testing.T) {
+	archive := []byte("provider archive v1")
+	wave7mMockProviderUpstream(t, archive)
+	crc := crc32.Checksum(archive, crc32.MakeTable(crc32.Castagnoli))
+	var crcBytes [4]byte
+	binary.BigEndian.PutUint32(crcBytes[:], crc)
+	wantStorageChecksum := "crc32c:" + base64.StdEncoding.EncodeToString(crcBytes[:])
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/upload/storage/v1/b/") {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"name":"module.zip","bucket":"opendepot","crc32c":"%s"}`,
+				base64.StdEncoding.EncodeToString(crcBytes[:]))
+			return
+		}
+
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("STORAGE_EMULATOR_HOST", strings.TrimPrefix(srv.URL, "http://"))
+
+	version := wave7mImmutableProviderVersion("null-gcs-checksum-3-2-4", t.TempDir(), nil)
+	version.Spec.ProviderConfigRef.StorageConfig = &opendepotv1alpha1.StorageConfig{
+		GCS: &opendepotv1alpha1.GoogleCloudStorageConfig{Bucket: "opendepot"},
+	}
+	reconciler := wave7mProviderFlowReconciler(t, version)
+
+	if _, err := reconciler.Reconcile(context.Background(), wave6KRequest(version.Name)); err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+
+	synced := wave7mGetVersion(t, reconciler, version.Name)
+	if synced.Status.StorageChecksum == nil || *synced.Status.StorageChecksum != wantStorageChecksum {
+		t.Fatalf("StorageChecksum = %v, want %s persisted from the GCS put", synced.Status.StorageChecksum, wantStorageChecksum)
 	}
 }

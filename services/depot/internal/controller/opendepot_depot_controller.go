@@ -296,6 +296,10 @@ func (r *DepotReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 				providerConfig.Architectures = providerDefaults.Architectures
 			}
 
+			if providerConfig.Immutable == nil {
+				providerConfig.Immutable = providerDefaults.Immutable
+			}
+
 			if providerConfig.StorageConfig == nil {
 				providerConfig.StorageConfig = providerDefaults.StorageConfig
 			}
