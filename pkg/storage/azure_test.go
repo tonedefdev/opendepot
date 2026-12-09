@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"crypto/md5"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
@@ -168,25 +169,44 @@ func TestAzureBlobStorageGetObjectBackendError(t *testing.T) {
 	}
 }
 
-func TestAzureBlobStorageGetObjectChecksumHashesBlobBytes(t *testing.T) {
-	const payload = "azure-archive-bytes"
-	const otherPayload = "another-version-archive"
-	sum := sha256.Sum256([]byte(payload))
-	want := base64.StdEncoding.EncodeToString(sum[:])
-
-	azureStorage := newTestAzureStorage(t, func(w http.ResponseWriter, r *http.Request) {
+// azureBlobHandler serves the blob at testAzureBlob with the given payload and server-stored Content-MD5. HEAD returns the
+// properties and counts as a properties call, GET streams the blob bytes and counts as a blob download.
+func azureBlobHandler(payload, contentMD5 string, blobGets *int) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && isAzureContainerPath(r.URL.Path):
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"name":"`+testAzureContainer+`","properties":{"metadata":{"Checksum":"forged-checksum"}}}`)
+		case r.Method == http.MethodHead && r.URL.Path == "/"+testAzureContainer+"/"+testAzureBlob:
+			w.Header().Set("Content-Length", fmt.Sprint(len(payload)))
+			w.Header().Set("Content-MD5", contentMD5)
+			w.Header().Set("ETag", `"0x1"`)
+			w.Header().Set("Last-Modified", time.Now().UTC().Format(http.TimeFormat))
+			w.WriteHeader(http.StatusOK)
 		case r.Method == http.MethodGet && r.URL.Path == "/"+testAzureContainer+"/"+testAzureBlob:
+			if blobGets != nil {
+				*blobGets++
+			}
+
 			_, _ = io.WriteString(w, payload)
-		case r.Method == http.MethodGet && r.URL.Path == "/"+testAzureContainer+"/other.zip":
-			_, _ = io.WriteString(w, otherPayload)
 		default:
 			writeAzureXML(w, http.StatusNotFound, testAzureBlobNotFoundXML)
 		}
-	})
+	}
+}
+
+func azureMD5Header(payload string) string {
+	sum := md5.Sum([]byte(payload))
+	return base64.StdEncoding.EncodeToString(sum[:])
+}
+
+func TestAzureBlobStorageGetObjectChecksumHashesBlobBytes(t *testing.T) {
+	const payload = "azure-archive-bytes"
+	sum := sha256.Sum256([]byte(payload))
+	want := base64.StdEncoding.EncodeToString(sum[:])
+
+	var blobGets int
+	azureStorage := newTestAzureStorage(t, azureBlobHandler(payload, azureMD5Header(payload), &blobGets))
 
 	soi := testAzureInput(testAzureBlob)
 	if err := azureStorage.GetObjectChecksum(context.Background(), soi); err != nil {
@@ -197,8 +217,75 @@ func TestAzureBlobStorageGetObjectChecksumHashesBlobBytes(t *testing.T) {
 		t.Errorf("ObjectChecksum = %v, want the SHA-256 of the blob bytes %s", soi.ObjectChecksum, want)
 	}
 
+	if blobGets != 1 {
+		t.Errorf("blob downloads = %d, want 1 when no expected storage checksum is recorded", blobGets)
+	}
+
+	if soi.StorageChecksum == nil || *soi.StorageChecksum != "md5:"+azureMD5Header(payload) {
+		t.Errorf("StorageChecksum = %v, want md5 of the server-stored Content-MD5", soi.StorageChecksum)
+	}
+
 	if !soi.FileExists {
 		t.Error("expected FileExists to be true")
+	}
+}
+
+func TestAzureBlobStorageGetObjectChecksumZeroEgressWhenContentMD5Matches(t *testing.T) {
+	const payload = "azure-archive-bytes"
+	const recorded = "recorded-sha256-checksum"
+
+	var blobGets int
+	azureStorage := newTestAzureStorage(t, azureBlobHandler(payload, azureMD5Header(payload), &blobGets))
+
+	expected := "md5:" + azureMD5Header(payload)
+	soi := testAzureInput(testAzureBlob)
+	soi.ExpectedStorageChecksum = &expected
+	soi.Version = &versionv1alpha1.Version{
+		Status: versionv1alpha1.VersionStatus{Checksum: ptrString(recorded)},
+	}
+
+	if err := azureStorage.GetObjectChecksum(context.Background(), soi); err != nil {
+		t.Fatalf("GetObjectChecksum returned error: %v", err)
+	}
+
+	if blobGets != 0 {
+		t.Errorf("blob downloads = %d, want 0 when Content-MD5 matches the expected storage checksum", blobGets)
+	}
+
+	if soi.ObjectChecksum == nil || *soi.ObjectChecksum != recorded {
+		t.Errorf("ObjectChecksum = %v, want recorded Version.Status.Checksum %s", soi.ObjectChecksum, recorded)
+	}
+}
+
+func TestAzureBlobStorageGetObjectChecksumReplacedBlobFallsBack(t *testing.T) {
+	const replaced = "replaced-archive-bytes"
+	sum := sha256.Sum256([]byte(replaced))
+	want := base64.StdEncoding.EncodeToString(sum[:])
+
+	var blobGets int
+	azureStorage := newTestAzureStorage(t, azureBlobHandler(replaced, azureMD5Header(replaced), &blobGets))
+
+	expected := "md5:" + azureMD5Header("original-archive-bytes")
+	soi := testAzureInput(testAzureBlob)
+	soi.ExpectedStorageChecksum = &expected
+	soi.Version = &versionv1alpha1.Version{
+		Status: versionv1alpha1.VersionStatus{Checksum: ptrString("original-sha256-checksum")},
+	}
+
+	if err := azureStorage.GetObjectChecksum(context.Background(), soi); err != nil {
+		t.Fatalf("GetObjectChecksum returned error: %v", err)
+	}
+
+	if blobGets != 1 {
+		t.Errorf("blob downloads = %d, want 1 when the blob was replaced", blobGets)
+	}
+
+	if soi.ObjectChecksum == nil || *soi.ObjectChecksum != want {
+		t.Errorf("ObjectChecksum = %v, want the new SHA-256 %s", soi.ObjectChecksum, want)
+	}
+
+	if soi.StorageChecksum == nil || *soi.StorageChecksum != "md5:"+azureMD5Header(replaced) {
+		t.Errorf("StorageChecksum = %v, want the replaced blob's md5", soi.StorageChecksum)
 	}
 }
 
@@ -326,6 +413,50 @@ func TestAzureBlobStoragePutObjectFromBytes(t *testing.T) {
 
 	if soi.BytesWritten != int64(len(payload)) {
 		t.Errorf("BytesWritten = %d, want %d", soi.BytesWritten, len(payload))
+	}
+}
+
+func TestAzureBlobStoragePutObjectRecordsContentMD5WithoutMetadata(t *testing.T) {
+	const payload = "azure-bytes"
+	var containerBody, blobContentMD5 string
+	azureStorage := newTestAzureStorage(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut && isAzureContainerPath(r.URL.Path) {
+			body, _ := io.ReadAll(r.Body)
+			containerBody = string(body)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"name":"`+testAzureContainer+`"}`)
+			return
+		}
+
+		if r.Method == http.MethodPut && r.URL.Path == "/"+testAzureContainer+"/"+testAzureBlob {
+			blobContentMD5 = r.Header.Get("x-ms-blob-content-md5")
+			_, _ = io.ReadAll(r.Body)
+			w.WriteHeader(http.StatusCreated)
+			return
+		}
+
+		http.Error(w, "unexpected request", http.StatusTeapot)
+	})
+
+	checksum := "bytes-checksum"
+	soi := testAzureInput(testAzureBlob)
+	soi.ArchiveChecksum = &checksum
+	soi.FileBytes = []byte(payload)
+	if err := azureStorage.PutObject(context.Background(), soi); err != nil {
+		t.Fatalf("PutObject returned error: %v", err)
+	}
+
+	if strings.Contains(containerBody, "metadata") || strings.Contains(containerBody, "Checksum") {
+		t.Errorf("container create body = %q, want no custom metadata", containerBody)
+	}
+
+	want := azureMD5Header(payload)
+	if blobContentMD5 != want {
+		t.Errorf("x-ms-blob-content-md5 = %q, want %q", blobContentMD5, want)
+	}
+
+	if soi.StorageChecksum == nil || *soi.StorageChecksum != "md5:"+want {
+		t.Errorf("StorageChecksum = %v, want md5:%s", soi.StorageChecksum, want)
 	}
 }
 

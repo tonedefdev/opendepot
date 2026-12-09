@@ -608,10 +608,12 @@ func serveProviderVersionDownload(w http.ResponseWriter, r *http.Request, namesp
 			}
 
 			soi := &storageTypes.StorageObjectInput{
-				FilePath:      &objectKey,
-				ContainerName: name,
-				StorageConfig: storageConfig,
-				PresignTTL:    ttl,
+				ExpectedStorageChecksum: versionResource.Status.StorageChecksum,
+				FilePath:                &objectKey,
+				ContainerName:           name,
+				StorageConfig:           storageConfig,
+				PresignTTL:              ttl,
+				Version:                 versionResource,
 			}
 
 			fallback := presignCfg.FallbackToProxy == nil || *presignCfg.FallbackToProxy

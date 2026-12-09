@@ -271,9 +271,10 @@ func (r *VersionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 			existingFilePath, pathErr := getVersionFilePath(version)
 			if pathErr == nil {
 				earlySoi := &types.StorageObjectInput{
-					Method:   types.Get,
-					FilePath: existingFilePath,
-					Version:  version,
+					Method:                  types.Get,
+					FilePath:                existingFilePath,
+					ExpectedStorageChecksum: version.Status.StorageChecksum,
+					Version:                 version,
 				}
 
 				if checkErr := r.InitStorageFactory(ctx, earlySoi); checkErr == nil &&
@@ -422,9 +423,10 @@ func (r *VersionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 			existingFilePath, pathErr := getVersionFilePath(version)
 			if pathErr == nil {
 				earlySoi := &types.StorageObjectInput{
-					Method:   types.Get,
-					FilePath: existingFilePath,
-					Version:  version,
+					Method:                  types.Get,
+					FilePath:                existingFilePath,
+					ExpectedStorageChecksum: version.Status.StorageChecksum,
+					Version:                 version,
 				}
 
 				if checkErr := r.InitStorageFactory(ctx, earlySoi); checkErr == nil &&
@@ -561,10 +563,11 @@ func (r *VersionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	hasArtifact := len(fileBytes) > 0 || providerFile != nil
 
 	soi := &types.StorageObjectInput{
-		ArchiveChecksum: archiveChecksum,
-		FileBytes:       fileBytes,
-		FilePath:        filePath,
-		Version:         version,
+		ArchiveChecksum:         archiveChecksum,
+		ExpectedStorageChecksum: version.Status.StorageChecksum,
+		FileBytes:               fileBytes,
+		FilePath:                filePath,
+		Version:                 version,
 	}
 
 	if providerFile != nil {
@@ -857,6 +860,10 @@ func (r *VersionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		currentVersion.Status.Synced = true
 		if archiveChecksum != nil {
 			currentVersion.Status.Checksum = archiveChecksum
+		}
+
+		if soi.StorageChecksum != nil {
+			currentVersion.Status.StorageChecksum = soi.StorageChecksum
 		}
 
 		if soi.BytesWritten > 0 {

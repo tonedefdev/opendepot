@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -31,18 +32,57 @@ func (gcs *GoogleCloudStorage) NewClient(ctx context.Context) error {
 	return nil
 }
 
-// GetObjectChecksum streams the object from GCS and computes the base64 encoded SHA256 checksum of its bytes.
-// If the object is found, it sets the soi receiver's field 'ObjectChecksum' and 'FileExists'. The checksum is never
-// read from object metadata because metadata is writable by anyone with write access to the bucket.
+// formatCRC32C returns the GCS CRC32C value as "crc32c:<base64>" where the base64 payload is the big-endian uint32.
+func formatCRC32C(crc uint32) string {
+	var b [4]byte
+	binary.BigEndian.PutUint32(b[:], crc)
+	return "crc32c:" + base64.StdEncoding.EncodeToString(b[:])
+}
+
+// GetObjectChecksum reads the object's server-computed CRC32C from its attributes without downloading the object.
+// When soi.ExpectedStorageChecksum matches that CRC32C, the recorded Version.Status.Checksum is trusted and no object
+// bytes are read. Otherwise the object is streamed and the base64 encoded SHA256 checksum of its bytes is computed.
+// The checksum is never read from object metadata because metadata is writable by anyone with write access to the bucket.
+// If the object is found, it sets the soi receiver's fields 'ObjectChecksum', 'StorageChecksum', and 'FileExists'.
 // If the object cannot be found the function returns an error wrapping ErrNotFound.
 func (gcs *GoogleCloudStorage) GetObjectChecksum(ctx context.Context, soi *storagetypes.StorageObjectInput) error {
 	bucketName := soi.StorageConfig.GCS.Bucket
 	objectName := *soi.FilePath
 
 	bucket := gcs.client.Bucket(bucketName)
-	obj := bucket.Object(objectName).ReadCompressed(true)
-	reader, err := obj.NewReader(ctx)
+	obj := bucket.Object(objectName)
+	attrs, err := obj.Attrs(ctx)
 	if err != nil {
+		var apiErr *googleapi.Error
+		if errors.Is(err, storage.ErrObjectNotExist) || (errors.As(err, &apiErr) && apiErr.Code == http.StatusNotFound) {
+			soi.FileExists = false
+			soi.ObjectChecksum = nil
+			soi.StorageChecksum = nil
+			return fmt.Errorf("%w: %w", ErrNotFound, err)
+		}
+		return err
+	}
+
+	actual := formatCRC32C(attrs.CRC32C)
+	soi.FileExists = true
+	soi.StorageChecksum = &actual
+
+	if soi.ExpectedStorageChecksum != nil && *soi.ExpectedStorageChecksum != "" && actual == *soi.ExpectedStorageChecksum &&
+		soi.Version != nil && soi.Version.Status.Checksum != nil {
+		soi.ObjectChecksum = soi.Version.Status.Checksum
+		return nil
+	}
+
+	objReader := obj.ReadCompressed(true)
+	if attrs.Generation != 0 {
+		objReader = obj.If(storage.Conditions{GenerationMatch: attrs.Generation}).ReadCompressed(true)
+	}
+
+	reader, err := objReader.NewReader(ctx)
+	if err != nil {
+		soi.FileExists = false
+		soi.ObjectChecksum = nil
+		soi.StorageChecksum = nil
 		var apiErr *googleapi.Error
 		if errors.Is(err, storage.ErrObjectNotExist) || (errors.As(err, &apiErr) && apiErr.Code == http.StatusNotFound) {
 			return fmt.Errorf("%w: %w", ErrNotFound, err)
@@ -53,12 +93,14 @@ func (gcs *GoogleCloudStorage) GetObjectChecksum(ctx context.Context, soi *stora
 
 	h := sha256.New()
 	if _, err := io.Copy(h, reader); err != nil {
+		soi.FileExists = false
+		soi.ObjectChecksum = nil
+		soi.StorageChecksum = nil
 		return err
 	}
 
 	checksum := base64.StdEncoding.EncodeToString(h.Sum(nil))
 	soi.ObjectChecksum = &checksum
-	soi.FileExists = true
 	return nil
 }
 
@@ -122,8 +164,9 @@ func (gcs *GoogleCloudStorage) PresignObject(_ context.Context, soi *storagetype
 	return nil
 }
 
-// PutObject uploads the Version file to the specified GCS bucket with its computed base64 encoded SHA256 checksum
-// stored in the object metadata.
+// PutObject uploads the Version file to the specified GCS bucket. The SHA256 checksum is tracked on the Version status
+// and no custom object metadata is written. After the upload is finalized, the server-computed CRC32C is recorded on
+// soi.StorageChecksum as "crc32c:<base64>".
 func (gcs *GoogleCloudStorage) PutObject(ctx context.Context, soi *storagetypes.StorageObjectInput) error {
 	bucketName := soi.StorageConfig.GCS.Bucket
 	objectName := *soi.FilePath
@@ -131,11 +174,6 @@ func (gcs *GoogleCloudStorage) PutObject(ctx context.Context, soi *storagetypes.
 	bucket := gcs.client.Bucket(bucketName)
 	obj := bucket.Object(objectName)
 	wc := obj.NewWriter(ctx)
-
-	// Set object metadata with checksum
-	wc.Metadata = map[string]string{
-		"sha256-checksum": *soi.ArchiveChecksum,
-	}
 
 	if strings.HasSuffix(*soi.FilePath, ".zip") {
 		wc.ContentType = "application/zip"
@@ -164,6 +202,11 @@ func (gcs *GoogleCloudStorage) PutObject(ctx context.Context, soi *storagetypes.
 	if err := wc.Close(); err != nil {
 		soi.BytesWritten = 0
 		return err
+	}
+
+	if attrs := wc.Attrs(); attrs != nil {
+		crc := formatCRC32C(attrs.CRC32C)
+		soi.StorageChecksum = &crc
 	}
 
 	return nil

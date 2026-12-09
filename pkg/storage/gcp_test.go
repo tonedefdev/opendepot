@@ -4,7 +4,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"errors"
+	"fmt"
+	"hash/crc32"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +22,10 @@ const (
 	testGCSBucket = "bucket"
 	testGCSObject = "module.zip"
 )
+
+func ptrString(s string) *string {
+	return &s
+}
 
 // newTestGCSStorage builds a GoogleCloudStorage through the production NewClient path. The
 // STORAGE_EMULATOR_HOST variable makes the Google client talk to the fake server without credentials.
@@ -77,17 +84,42 @@ func TestGoogleCloudStorageNewClientUsesEmulator(t *testing.T) {
 	}
 }
 
+func gcsTestCRC32C(data string) uint32 {
+	return crc32.Checksum([]byte(data), crc32.MakeTable(crc32.Castagnoli))
+}
+
+func gcsTestCRC32CBase64(crc uint32) string {
+	var b [4]byte
+	binary.BigEndian.PutUint32(b[:], crc)
+	return base64.StdEncoding.EncodeToString(b[:])
+}
+
+// gcsObjectHandler serves the object attributes (crc32c of payload, generation 7) on the JSON API path and the payload
+// on the media path, counting media downloads so tests can assert zero-egress behavior.
+func gcsObjectHandler(payload string, mediaGets *int) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/storage/v1/b/" + testGCSBucket + "/o/" + testGCSObject:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"name":"%s","bucket":"%s","generation":"7","crc32c":"%s"}`,
+				testGCSObject, testGCSBucket, gcsTestCRC32CBase64(gcsTestCRC32C(payload)))
+		case "/" + testGCSBucket + "/" + testGCSObject:
+			*mediaGets++
+			_, _ = io.WriteString(w, payload)
+		default:
+			writeGCSNotFound(w)
+		}
+	}
+}
+
 func TestGoogleCloudStorageGetObjectChecksumHashesObjectBytes(t *testing.T) {
 	const payload = "gcs-archive-bytes"
 	const forgedChecksum = "forged-checksum"
+	var mediaGets int
+	handler := gcsObjectHandler(payload, &mediaGets)
 	gcsStorage := newTestGCSStorage(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/"+testGCSBucket+"/"+testGCSObject {
-			writeGCSNotFound(w)
-			return
-		}
-
 		w.Header().Set("X-Goog-Meta-Sha256-Checksum", forgedChecksum)
-		_, _ = io.WriteString(w, payload)
+		handler(w, r)
 	})
 
 	soi := testGCSInput(testGCSObject)
@@ -101,8 +133,75 @@ func TestGoogleCloudStorageGetObjectChecksumHashesObjectBytes(t *testing.T) {
 		t.Errorf("ObjectChecksum = %v, want the SHA-256 of the object bytes %s", soi.ObjectChecksum, want)
 	}
 
+	wantCRC := "crc32c:" + gcsTestCRC32CBase64(gcsTestCRC32C(payload))
+	if soi.StorageChecksum == nil || *soi.StorageChecksum != wantCRC {
+		t.Errorf("StorageChecksum = %v, want %s", soi.StorageChecksum, wantCRC)
+	}
+
+	if mediaGets != 1 {
+		t.Errorf("media downloads = %d, want 1 when no expected storage checksum is recorded", mediaGets)
+	}
+
 	if !soi.FileExists {
 		t.Error("expected FileExists to be true")
+	}
+}
+
+func TestGoogleCloudStorageGetObjectChecksumZeroEgressWhenCRC32CMatches(t *testing.T) {
+	const payload = "gcs-archive-bytes"
+	const recorded = "recorded-sha256"
+	var mediaGets int
+	gcsStorage := newTestGCSStorage(t, gcsObjectHandler(payload, &mediaGets))
+
+	expected := "crc32c:" + gcsTestCRC32CBase64(gcsTestCRC32C(payload))
+	soi := testGCSInput(testGCSObject)
+	soi.ExpectedStorageChecksum = &expected
+	soi.Version = &versionv1alpha1.Version{Status: versionv1alpha1.VersionStatus{Checksum: ptrString(recorded)}}
+	if err := gcsStorage.GetObjectChecksum(context.Background(), soi); err != nil {
+		t.Fatalf("GetObjectChecksum returned error: %v", err)
+	}
+
+	if mediaGets != 0 {
+		t.Errorf("media downloads = %d, want 0 when the CRC32C matches", mediaGets)
+	}
+
+	if soi.ObjectChecksum == nil || *soi.ObjectChecksum != recorded {
+		t.Errorf("ObjectChecksum = %v, want recorded Version checksum %s", soi.ObjectChecksum, recorded)
+	}
+
+	if soi.StorageChecksum == nil || *soi.StorageChecksum != expected {
+		t.Errorf("StorageChecksum = %v, want %s", soi.StorageChecksum, expected)
+	}
+}
+
+func TestGoogleCloudStorageGetObjectChecksumReplacedObjectFallsBack(t *testing.T) {
+	const original = "original-archive-bytes"
+	const replaced = "replaced-archive-bytes"
+	const recorded = "recorded-sha256"
+	var mediaGets int
+	gcsStorage := newTestGCSStorage(t, gcsObjectHandler(replaced, &mediaGets))
+
+	expected := "crc32c:" + gcsTestCRC32CBase64(gcsTestCRC32C(original))
+	soi := testGCSInput(testGCSObject)
+	soi.ExpectedStorageChecksum = &expected
+	soi.Version = &versionv1alpha1.Version{Status: versionv1alpha1.VersionStatus{Checksum: ptrString(recorded)}}
+	if err := gcsStorage.GetObjectChecksum(context.Background(), soi); err != nil {
+		t.Fatalf("GetObjectChecksum returned error: %v", err)
+	}
+
+	if mediaGets != 1 {
+		t.Errorf("media downloads = %d, want 1 when the object was replaced", mediaGets)
+	}
+
+	sum := sha256.Sum256([]byte(replaced))
+	want := base64.StdEncoding.EncodeToString(sum[:])
+	if soi.ObjectChecksum == nil || *soi.ObjectChecksum != want {
+		t.Errorf("ObjectChecksum = %v, want the SHA-256 of the replaced bytes %s", soi.ObjectChecksum, want)
+	}
+
+	wantCRC := "crc32c:" + gcsTestCRC32CBase64(gcsTestCRC32C(replaced))
+	if soi.StorageChecksum == nil || *soi.StorageChecksum != wantCRC {
+		t.Errorf("StorageChecksum = %v, want %s", soi.StorageChecksum, wantCRC)
 	}
 }
 
@@ -237,7 +336,7 @@ func TestGoogleCloudStoragePutObjectSetsChecksumMetadata(t *testing.T) {
 				body, _ := io.ReadAll(r.Body)
 				gotBody = string(body)
 				w.Header().Set("Content-Type", "application/json")
-				_, _ = io.WriteString(w, `{"name":"`+tt.object+`"}`)
+				_, _ = fmt.Fprintf(w, `{"name":"%s","crc32c":"%s"}`, tt.object, gcsTestCRC32CBase64(gcsTestCRC32C("payload-bytes")))
 			})
 
 			checksum := "checksum-value"
@@ -248,8 +347,13 @@ func TestGoogleCloudStoragePutObjectSetsChecksumMetadata(t *testing.T) {
 				t.Fatalf("PutObject returned error: %v", err)
 			}
 
-			if !strings.Contains(gotBody, `"sha256-checksum":"checksum-value"`) {
-				t.Errorf("upload is missing the sha256-checksum metadata")
+			if strings.Contains(gotBody, "sha256-checksum") || strings.Contains(gotBody, "checksum-value") {
+				t.Errorf("upload must not write sha256 checksum metadata")
+			}
+
+			wantCRC := "crc32c:" + gcsTestCRC32CBase64(gcsTestCRC32C("payload-bytes"))
+			if soi.StorageChecksum == nil || *soi.StorageChecksum != wantCRC {
+				t.Errorf("StorageChecksum = %v, want %s", soi.StorageChecksum, wantCRC)
 			}
 
 			if !strings.Contains(gotBody, tt.contentType) {

@@ -58,10 +58,12 @@ func generateAgentPresignedURL(ctx context.Context, versionResource *opendepotv1
 	}
 
 	soi := &storageTypes.StorageObjectInput{
-		FilePath:      &objectKey,
-		ContainerName: &name,
-		StorageConfig: storageConfig,
-		PresignTTL:    ttl,
+		ExpectedStorageChecksum: versionResource.Status.StorageChecksum,
+		FilePath:                &objectKey,
+		ContainerName:           &name,
+		StorageConfig:           storageConfig,
+		PresignTTL:              ttl,
+		Version:                 versionResource,
 	}
 
 	storageBackend, err := initStorageBackend(ctx, storageConfig)
