@@ -80,6 +80,7 @@ nav:
     - GPG Signing: configuration/gpg.md
     - GitHub Authentication: configuration/github-auth.md
     - Namespace-Scoped Mode: configuration/namespace.md
+    - Immutability: configuration/immutability.md
     - TLS: configuration/tls.md
     - Assembly Line: configuration/assembly-line.md
   - Guides:

@@ -967,6 +967,7 @@ The `namespace`, `upstreamRegistry`, and `sourceRepository` fields are described
 | `githubClientConfig` | `GithubClientConfig` | GitHub client settings for source scanning. Inherited from `global.providerConfig`, then `global.githubClientConfig`, when unset in a Depot. See [GithubClientConfig](#githubclientconfig). |
 | `storageConfig` | `StorageConfig` | Storage backend for the binaries. See [StorageConfig](#storageconfig). |
 | `versionHistoryLimit` | `int` | Keeps the newest N versions. The controller trims `spec.versions` to the N highest semantic versions and deletes the removed `Version` resources. Unset, `<= 0`, or greater than the number of versions keeps all versions. Falls back to `spec.global.providerConfig.versionHistoryLimit`, then `spec.global.versionHistoryLimit`. |
+| `immutable` | `bool` | When `true`, a re-sync is rejected if the archive checksum no longer matches `Version.status.checksum`. Inherited from `global.providerConfig` when unset in a Depot. See [Immutability](../configuration/immutability.md). |
 | `versionConstraints` | `string` | Comma-separated constraints such as `~> 1.0.0`. Used only by the Depot controller. |
 
 ### ProviderVersion
@@ -1030,7 +1031,7 @@ An entry value always wins. The kind-level block (`moduleConfig` or `providerCon
 | `storageConfig` | Modules, providers | Entry, `moduleConfig` or `providerConfig`, `global` |
 | `githubClientConfig` | Modules, providers | Entry, `moduleConfig` or `providerConfig`, `global` |
 | `fileFormat` | Modules | Entry, `moduleConfig` |
-| `immutable` | Modules | Entry, `moduleConfig` |
+| `immutable` | Modules, providers | Entry, `moduleConfig` or `providerConfig` |
 | `operatingSystems` | Providers | Entry, `providerConfig` |
 | `architectures` | Providers | Entry, `providerConfig` |
 
@@ -1053,6 +1054,7 @@ An entry value always wins. The kind-level block (`moduleConfig` or `providerCon
 | `githubClientConfig` | `GithubClientConfig` | Used when the entry does not set one. Falls back to `global.githubClientConfig`. |
 | `storageConfig` | `StorageConfig` | Used when the entry does not set one. Falls back to `global.storageConfig`. |
 | `versionHistoryLimit` | `int` | Used when the entry does not set one. Minimum `0`. Falls back to `global.versionHistoryLimit`. |
+| `immutable` | `bool` | Checksum enforcement for entries that do not set one. See [ProviderConfig](#providerconfig) and [Immutability](../configuration/immutability.md). |
 
 `global.moduleConfig` does not accept `name`, `namespace`, `sourceRepository`, `versionConstraints`, `provider`, `repoOwner`, or `repoUrl`. `global.providerConfig` does not accept the same identity fields, and it does not accept `upstreamRegistry`. Set `upstreamRegistry` on each `providerConfigs` entry. The API server removes unknown fields when it decodes a Depot. See [Upgrading](../upgrading.md#depot-global-defaults).
 

@@ -187,6 +187,10 @@ Discovery at `/.well-known/terraform.json` advertises `providers.v1`, so the CLI
 
 Authenticate with a `credentials "opendepot.defdev.io"` block, as in the mirror examples. Use direct identity only for private or internal providers. Use the Network Mirror workflow for providers from `registry.opentofu.org` or `registry.terraform.io`.
 
+## Pin provider archives with `immutable`
+
+Set `spec.providerConfig.immutable: true` on a `Provider` to stop a synced binary archive from being silently replaced on re-sync. After the first sync records the archive checksum, OpenDepot rejects any re-download whose SHA-256 digest differs, and the stored binary and checksum stay in place. Use the same setting on a Depot with `spec.global.providerConfig.immutable: true`. See [Immutability](../configuration/immutability.md) for the enforcement rules and recovery steps.
+
 ## Next Steps for Admins
 
 For publishing and lifecycle operations, see [Registry Operations](operations.md). For scanning, see [Vulnerability Scanning](../configuration/scanning.md). For redirects and storage, see [Pre-signed URL Redirects](../storage/presigned-urls.md).

@@ -57,6 +57,12 @@ Configure OpenDepot for your environment. All configuration is done through Helm
 
     Restrict OpenDepot to a single namespace using `Role` and `RoleBinding` instead of cluster-wide `ClusterRole` resources.
 
+- :material-lock-check-outline: &nbsp;[__Immutability__](immutability.md)
+
+    ---
+
+    Pin synced module, provider, skill, and agent archives with `immutable: true` so a changed upstream archive is rejected instead of overwriting the stored checksum.
+
 - :material-lock: &nbsp;[__TLS__](tls.md)
 
     ---
