@@ -39,7 +39,7 @@ When `immutable: true` is set, OpenDepot enforces the following rules for each `
 
     The stored archive and `status.checksum` are not changed. The `<checksum>` value is the digest of the new upstream archive.
 
-Immutability applies only after `status.checksum` is recorded. A `Version` that has never synced is not checked.
+Comparison against `status.checksum` starts once it is recorded. Before that, OpenDepot still checks any existing storage object before upload. See [Storage verification](#storage-verification).
 
 ### Fast path
 
@@ -48,6 +48,29 @@ For a `Version` that is already synced with a matching stored checksum, OpenDepo
 - `spec.forceSync` is `true`.
 - The stored archive is missing or its checksum no longer matches `status.checksum`.
 - A provider schema, module contract, or agent definition needs to be backfilled.
+
+### Storage verification
+
+These checks protect against an earlier attempt that wrote an archive to storage but stopped before `status.checksum` was recorded.
+
+**Pre-upload check for immutable Versions without a checksum.** When an immutable `Version` has no `status.checksum`, OpenDepot probes storage before it uploads:
+
+- No object exists. OpenDepot uploads the archive.
+- The object's checksum matches the downloaded archive. OpenDepot skips the upload.
+- The object's checksum differs, or cannot be verified. OpenDepot refuses the sync and does not overwrite the object. If the checksum is unknown, `status.syncStatus` reports `got 'missing'`.
+
+**Upstream provider `shasum` required.** OpenDepot fails a provider download before it fetches the archive if the upstream registry metadata omits `shasum`. This applies to every provider `Version`, whether or not `immutable` is set. After download, the archive must match the registry digest.
+
+**Storage backend checksums.** Each backend computes the checksum from the stored object, not from writable metadata.
+
+| Backend | How the checksum is determined |
+|---|---|
+| Filesystem | SHA-256 computed from the file bytes. |
+| GCS | SHA-256 computed by streaming the object bytes. |
+| Azure Blob Storage | SHA-256 computed by streaming the blob bytes. |
+| S3 | `HeadObject` confirms the object exists. The checksum is the `ChecksumSHA256` that S3 stored with the object at upload. |
+
+An S3 object without a `ChecksumSHA256` is treated as unverifiable. On an immutable `Version`, OpenDepot refuses to overwrite an object it cannot verify.
 
 ## Depot defaults
 
