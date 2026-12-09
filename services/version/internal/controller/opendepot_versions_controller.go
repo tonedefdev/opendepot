@@ -594,7 +594,7 @@ func (r *VersionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 
 			if soi.FileExists {
 				if soi.ObjectChecksum == nil || archiveChecksum == nil || *soi.ObjectChecksum != *archiveChecksum {
-					existingChecksum := ""
+					existingChecksum := "missing"
 					if soi.ObjectChecksum != nil {
 						existingChecksum = *soi.ObjectChecksum
 					}
@@ -628,7 +628,7 @@ func (r *VersionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		}
 	}
 
-	if !soi.FileExists || (soi.ObjectChecksum != nil && version.Status.Checksum != nil && *soi.ObjectChecksum != *version.Status.Checksum) ||
+	if !soi.FileExists || soi.ObjectChecksum == nil || (version.Status.Checksum != nil && *soi.ObjectChecksum != *version.Status.Checksum) ||
 		(providerFile != nil && soi.ObjectChecksum != nil && archiveChecksum != nil && *soi.ObjectChecksum != *archiveChecksum) {
 		if !hasArtifact {
 			version.Status.Synced = false
@@ -1798,6 +1798,11 @@ func (r *VersionReconciler) fetchProviderArchive(ctx context.Context, version *o
 		return "", func() {}, nil, nil, err
 	}
 
+	// An empty shasum is rejected before the download so an unverifiable archive is never fetched or stored.
+	if download.Shasum == "" {
+		return "", func() {}, nil, nil, fmt.Errorf("provider download metadata for %s missing required shasum", download.Filename)
+	}
+
 	r.Log.V(5).Info("provider download resolved; streaming archive", "version", version.Name, "upstreamRegistry", upstreamRegistry, "filename", download.Filename)
 
 	tmpPath, checksumHex, cleanupFn, err := httpStreamToFile(ctx, download.DownloadURL)
@@ -1805,13 +1810,7 @@ func (r *VersionReconciler) fetchProviderArchive(ctx context.Context, version *o
 		return "", func() {}, nil, nil, err
 	}
 
-	// Validate the downloaded archive against the registry-provided SHA256. An empty shasum is rejected
-	// rather than skipped so an archive can never be stored without upstream verification.
-	if download.Shasum == "" {
-		cleanupFn()
-		return "", func() {}, nil, nil, fmt.Errorf("provider download metadata for %s missing required shasum", download.Filename)
-	}
-
+	// Validate the downloaded archive against the registry-provided SHA256.
 	if checksumHex != strings.ToLower(download.Shasum) {
 		cleanupFn()
 		return "", func() {}, nil, nil, fmt.Errorf("checksum mismatch for provider archive %s: registry expected %s, got %s",

@@ -2,6 +2,8 @@ package storage
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -23,14 +25,15 @@ import (
 )
 
 const (
-	testAzureSubscription    = "00000000-0000-0000-0000-000000000000"
-	testAzureResourceGroup   = "rg"
-	testAzureAccount         = "acct"
-	testAzureContainer       = "module-container"
-	testAzureBlob            = "module.zip"
-	testAzureBlobNotFoundXML = `<?xml version="1.0" encoding="utf-8"?><Error><Code>BlobNotFound</Code><Message>The specified blob does not exist.</Message></Error>`
-	testAzureAccessDenied    = `<?xml version="1.0" encoding="utf-8"?><Error><Code>AuthorizationFailure</Code><Message>denied</Message></Error>`
-	testAzureUserDelegation  = `<?xml version="1.0" encoding="utf-8"?><UserDelegationKey><SignedOid>00000000-0000-0000-0000-000000000001</SignedOid><SignedTid>00000000-0000-0000-0000-000000000002</SignedTid><SignedStart>%s</SignedStart><SignedExpiry>%s</SignedExpiry><SignedService>b</SignedService><SignedVersion>2020-02-10</SignedVersion><Value>dGVzdC1rZXk=</Value></UserDelegationKey>`
+	testAzureSubscription         = "00000000-0000-0000-0000-000000000000"
+	testAzureResourceGroup        = "rg"
+	testAzureAccount              = "acct"
+	testAzureContainer            = "module-container"
+	testAzureBlob                 = "module.zip"
+	testAzureBlobNotFoundXML      = `<?xml version="1.0" encoding="utf-8"?><Error><Code>BlobNotFound</Code><Message>The specified blob does not exist.</Message></Error>`
+	testAzureContainerNotFoundXML = `<?xml version="1.0" encoding="utf-8"?><Error><Code>ContainerNotFound</Code><Message>The specified container does not exist.</Message></Error>`
+	testAzureAccessDenied         = `<?xml version="1.0" encoding="utf-8"?><Error><Code>AuthorizationFailure</Code><Message>denied</Message></Error>`
+	testAzureUserDelegation       = `<?xml version="1.0" encoding="utf-8"?><UserDelegationKey><SignedOid>00000000-0000-0000-0000-000000000001</SignedOid><SignedTid>00000000-0000-0000-0000-000000000002</SignedTid><SignedStart>%s</SignedStart><SignedExpiry>%s</SignedExpiry><SignedService>b</SignedService><SignedVersion>2020-02-10</SignedVersion><Value>dGVzdC1rZXk=</Value></UserDelegationKey>`
 )
 
 // fakeAzureCredential satisfies azcore.TokenCredential for the fake ARM endpoint.
@@ -165,15 +168,24 @@ func TestAzureBlobStorageGetObjectBackendError(t *testing.T) {
 	}
 }
 
-func TestAzureBlobStorageGetObjectChecksumFound(t *testing.T) {
-	azureStorage := newTestAzureStorage(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || !isAzureContainerPath(r.URL.Path) {
-			http.Error(w, "unexpected request", http.StatusTeapot)
-			return
-		}
+func TestAzureBlobStorageGetObjectChecksumHashesBlobBytes(t *testing.T) {
+	const payload = "azure-archive-bytes"
+	const otherPayload = "another-version-archive"
+	sum := sha256.Sum256([]byte(payload))
+	want := base64.StdEncoding.EncodeToString(sum[:])
 
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"name":"`+testAzureContainer+`","properties":{"metadata":{"Checksum":"azure-checksum"}}}`)
+	azureStorage := newTestAzureStorage(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && isAzureContainerPath(r.URL.Path):
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"name":"`+testAzureContainer+`","properties":{"metadata":{"Checksum":"forged-checksum"}}}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/"+testAzureContainer+"/"+testAzureBlob:
+			_, _ = io.WriteString(w, payload)
+		case r.Method == http.MethodGet && r.URL.Path == "/"+testAzureContainer+"/other.zip":
+			_, _ = io.WriteString(w, otherPayload)
+		default:
+			writeAzureXML(w, http.StatusNotFound, testAzureBlobNotFoundXML)
+		}
 	})
 
 	soi := testAzureInput(testAzureBlob)
@@ -181,8 +193,8 @@ func TestAzureBlobStorageGetObjectChecksumFound(t *testing.T) {
 		t.Fatalf("GetObjectChecksum returned error: %v", err)
 	}
 
-	if soi.ObjectChecksum == nil || *soi.ObjectChecksum != "azure-checksum" {
-		t.Errorf("ObjectChecksum = %v, want azure-checksum", soi.ObjectChecksum)
+	if soi.ObjectChecksum == nil || *soi.ObjectChecksum != want {
+		t.Errorf("ObjectChecksum = %v, want the SHA-256 of the blob bytes %s", soi.ObjectChecksum, want)
 	}
 
 	if !soi.FileExists {
@@ -190,16 +202,45 @@ func TestAzureBlobStorageGetObjectChecksumFound(t *testing.T) {
 	}
 }
 
-func TestAzureBlobStorageGetObjectChecksumNotFoundWrapsErrNotFound(t *testing.T) {
-	azureStorage := newTestAzureStorage(t, func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusNotFound)
-		_, _ = io.WriteString(w, `{"error":{"code":"ContainerNotFound","message":"missing"}}`)
+func TestAzureBlobStorageGetObjectChecksumContainerWithoutBlobWrapsErrNotFound(t *testing.T) {
+	azureStorage := newTestAzureStorage(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && isAzureContainerPath(r.URL.Path) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"name":"`+testAzureContainer+`","properties":{"metadata":{"Checksum":"stale-checksum"}}}`)
+			return
+		}
+
+		writeAzureXML(w, http.StatusNotFound, testAzureBlobNotFoundXML)
 	})
 
-	err := azureStorage.GetObjectChecksum(context.Background(), testAzureInput(testAzureBlob))
+	soi := testAzureInput(testAzureBlob)
+	err := azureStorage.GetObjectChecksum(context.Background(), soi)
 	if !errors.Is(err, ErrNotFound) {
 		t.Errorf("GetObjectChecksum error = %v, want wrapped ErrNotFound", err)
+	}
+
+	if soi.FileExists {
+		t.Error("expected FileExists to be false when the blob is missing")
+	}
+
+	if soi.ObjectChecksum != nil {
+		t.Errorf("ObjectChecksum = %q, want nil", *soi.ObjectChecksum)
+	}
+}
+
+func TestAzureBlobStorageGetObjectChecksumContainerNotFoundWrapsErrNotFound(t *testing.T) {
+	azureStorage := newTestAzureStorage(t, func(w http.ResponseWriter, _ *http.Request) {
+		writeAzureXML(w, http.StatusNotFound, testAzureContainerNotFoundXML)
+	})
+
+	soi := testAzureInput(testAzureBlob)
+	err := azureStorage.GetObjectChecksum(context.Background(), soi)
+	if !errors.Is(err, ErrNotFound) {
+		t.Errorf("GetObjectChecksum error = %v, want wrapped ErrNotFound", err)
+	}
+
+	if soi.FileExists || soi.ObjectChecksum != nil {
+		t.Errorf("FileExists = %t, ObjectChecksum = %v, want false and nil", soi.FileExists, soi.ObjectChecksum)
 	}
 }
 

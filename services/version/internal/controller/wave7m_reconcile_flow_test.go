@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -632,6 +633,84 @@ func TestWave7MReconcileProviderImmutableNilChecksumRejectsExistingArchive(t *te
 
 	if got := wave7mStoredProviderBytes(t, rejected); string(got) != string(stored) {
 		t.Fatalf("stored archive = %q, want the existing bytes left untouched", got)
+	}
+}
+
+func wave7mFakeS3(t *testing.T, headChecksum string) *atomic.Int32 {
+	t.Helper()
+
+	puts := &atomic.Int32{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodHead:
+			if headChecksum != "" {
+				w.Header().Set("x-amz-checksum-sha256", headChecksum)
+			}
+
+			w.WriteHeader(http.StatusOK)
+		case http.MethodPut:
+			puts.Add(1)
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	t.Setenv("AWS_ENDPOINT_URL", srv.URL)
+	t.Setenv("AWS_ACCESS_KEY_ID", "test-access-key")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "test-secret-key")
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+	t.Setenv("OPENDEPOT_S3_USE_PATH_STYLE", "true")
+
+	return puts
+}
+
+func wave7mS3StorageConfig() *opendepotv1alpha1.StorageConfig {
+	return &opendepotv1alpha1.StorageConfig{
+		S3: &opendepotv1alpha1.AmazonS3Config{Bucket: "opendepot", Region: "us-east-1"},
+	}
+}
+
+func TestWave7MReconcileProviderImmutableExistingMatchingObjectSkipsPut(t *testing.T) {
+	archive := []byte("provider archive v1")
+	wave7mMockProviderUpstream(t, archive)
+	puts := wave7mFakeS3(t, wave7mProviderChecksum(archive))
+	immutable := true
+	version := wave7mImmutableProviderVersion("null-immutable-s3-match-3-2-4", t.TempDir(), &immutable)
+	version.Spec.ProviderConfigRef.StorageConfig = wave7mS3StorageConfig()
+	reconciler := wave7mProviderFlowReconciler(t, version)
+
+	if _, err := reconciler.Reconcile(context.Background(), wave6KRequest(version.Name)); err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+
+	if got := puts.Load(); got != 0 {
+		t.Fatalf("PUT count = %d, want 0 when the stored object matches the archive", got)
+	}
+
+	synced := wave7mGetVersion(t, reconciler, version.Name)
+	if !synced.Status.Synced || synced.Status.Checksum == nil || *synced.Status.Checksum != wave7mProviderChecksum(archive) {
+		t.Fatalf("synced=%v checksum=%v, want a synced immutable provider with the archive checksum", synced.Status.Synced, synced.Status.Checksum)
+	}
+}
+
+func TestWave7MReconcileProviderImmutableUnverifiableExistingObjectIsRefused(t *testing.T) {
+	archive := []byte("provider archive v1")
+	wave7mMockProviderUpstream(t, archive)
+	puts := wave7mFakeS3(t, "")
+	immutable := true
+	version := wave7mImmutableProviderVersion("null-immutable-s3-unverifiable-3-2-4", t.TempDir(), &immutable)
+	version.Spec.ProviderConfigRef.StorageConfig = wave7mS3StorageConfig()
+	reconciler := wave7mProviderFlowReconciler(t, version)
+
+	_, err := reconciler.Reconcile(context.Background(), wave6KRequest(version.Name))
+	if err == nil || !strings.Contains(err.Error(), "marked immutable") || !strings.Contains(err.Error(), "missing") {
+		t.Fatalf("Reconcile error = %v, want an immutable rejection reporting a missing checksum", err)
+	}
+
+	if got := puts.Load(); got != 0 {
+		t.Fatalf("PUT count = %d, want 0 when the stored object cannot be verified", got)
 	}
 }
 

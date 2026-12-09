@@ -2,6 +2,8 @@ package storage
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +16,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/storage/armstorage/v3"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob"
+	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/bloberror"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/sas"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/service"
 )
@@ -65,26 +68,38 @@ func (storage *AzureBlobStorage) GetObject(ctx context.Context, soi *storagetype
 	return blob.Body, nil
 }
 
-// GetObjectChecksum retrieves the sha256 checksum from the container's metadata and sets it on the soi receiver's field `ObjectChecksum`.
-// If the container can be found the function sets the soi receiver's field for `FileExists` to `true`.
+// GetObjectChecksum streams the blob from the container and computes the base64 encoded SHA256 checksum of its bytes,
+// setting the soi receiver's field `ObjectChecksum`. The checksum is never read from container or blob metadata because
+// metadata is writable by anyone with write access to the container.
+// If the container or blob cannot be found the function returns an error wrapping ErrNotFound.
 func (storage *AzureBlobStorage) GetObjectChecksum(ctx context.Context, soi *storagetypes.StorageObjectInput) error {
-	ctr, err := storage.storageClient.Get(ctx,
-		soi.StorageConfig.AzureStorage.ResourceGroup,
-		soi.StorageConfig.AzureStorage.AccountName,
+	blob, err := storage.blobClient.DownloadStream(ctx,
 		*soi.ContainerName,
-		nil,
+		*soi.FilePath,
+		&azblob.DownloadStreamOptions{},
 	)
 
 	if err != nil {
 		var respErr *azcore.ResponseError
-		if errors.As(err, &respErr) && respErr.StatusCode == http.StatusNotFound {
+		if bloberror.HasCode(err, bloberror.ContainerNotFound, bloberror.BlobNotFound) ||
+			(errors.As(err, &respErr) && respErr.StatusCode == http.StatusNotFound) {
+			soi.FileExists = false
+			soi.ObjectChecksum = nil
 			return fmt.Errorf("%w: %w", ErrNotFound, err)
 		}
 
 		return err
 	}
 
-	soi.ObjectChecksum = ctr.ContainerProperties.Metadata["Checksum"]
+	defer blob.Body.Close()
+
+	h := sha256.New()
+	if _, err := io.Copy(h, blob.Body); err != nil {
+		return err
+	}
+
+	checksum := base64.StdEncoding.EncodeToString(h.Sum(nil))
+	soi.ObjectChecksum = &checksum
 	soi.FileExists = true
 	return nil
 }
