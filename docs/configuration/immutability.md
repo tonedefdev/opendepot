@@ -66,11 +66,31 @@ These checks protect against an earlier attempt that wrote an archive to storage
 | Backend | How the checksum is determined |
 |---|---|
 | Filesystem | SHA-256 computed from the file bytes. |
-| GCS | SHA-256 computed by streaming the object bytes. |
-| Azure Blob Storage | SHA-256 computed by streaming the blob bytes. |
+| GCS | SHA-256 computed by streaming the object bytes, unless the zero-egress check in [Storage checksum](#storage-verification) passes. |
+| Azure Blob Storage | SHA-256 computed by streaming the blob bytes, unless the zero-egress check in [Storage checksum](#storage-verification) passes. |
 | S3 | `HeadObject` confirms the object exists. The checksum is the `ChecksumSHA256` that S3 stored with the object at upload. |
 
 An S3 object without a `ChecksumSHA256` is treated as unverifiable. On an immutable `Version`, OpenDepot refuses to overwrite an object it cannot verify.
+
+**Storage checksum.** On upload, OpenDepot records a backend-native digest in `Version.status.storageChecksum`, next to the SHA-256 digest in `status.checksum`. The SHA-256 digest stays the primary checksum. The storage checksum is an extra check that does not download the archive:
+
+- GCS records `crc32c:<base64>`, the object's server-computed CRC32C.
+- Azure Blob Storage records `md5:<base64>`, the blob's `Content-MD5`.
+
+**Zero-egress fast path.** On later reconciles and presign checks, including checks after a controller restart, OpenDepot reads the backend's checksum without downloading the archive. GCS reads the CRC32C from `Attrs`, and Azure reads the `Content-MD5` from `GetProperties`. If the value matches `status.storageChecksum`, OpenDepot trusts `status.checksum` and does not read the object bytes. If `status.storageChecksum` is absent, or the backend returns no digest, or the value does not match, OpenDepot streams the bytes and computes SHA-256. A missing `status.storageChecksum` is expected on Versions synced before this field existed.
+
+The storage checksum detects accidental corruption and casual replacement of an object in the bucket. It does not replace SHA-256. A bucket writer who deliberately crafts an object with a matching CRC32C or MD5 passes the zero-egress check. Only the streamed SHA-256 comparison detects that case.
+
+Custom `sha256-checksum` object metadata (GCS) and container `Checksum` metadata (Azure) are no longer written or read.
+
+!!! note
+    The `status.storageChecksum` field is stored only when the `Version` CRD includes it. Helm does not update CRDs during `helm upgrade`. Apply the chart CRDs before you upgrade:
+
+    ```bash
+    helm show crds opendepot/opendepot | kubectl apply --server-side -f -
+    ```
+
+    Without the updated CRD, Kubernetes prunes the field. OpenDepot then falls back to streaming SHA-256 on every check.
 
 ## Depot defaults
 
