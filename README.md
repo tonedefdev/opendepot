@@ -8,7 +8,7 @@
 
 [![Go](https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white)](https://go.dev/)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://github.com/tonedefdev/opendepot/blob/main/LICENSE)
-[![Helm](https://img.shields.io/badge/Helm_Chart-0.12.0-0F1689?logo=helm&logoColor=white)](https://github.com/tonedefdev/opendepot/tree/main/chart/opendepot)
+[![Helm](https://img.shields.io/badge/Helm_Chart-0.12.1-0F1689?logo=helm&logoColor=white)](https://github.com/tonedefdev/opendepot/tree/main/chart/opendepot)
 [![Docs](https://img.shields.io/badge/Docs-opendepot.defdev.io-047df1?logo=materialformkdocs&logoColor=white)](https://opendepot.defdev.io/docs/)
 
 OpenDepot is an open source artifact registry for Kubernetes. It is self-hosted and runs in your cluster, giving organizations complete control over distribution, versioning, and storage without relying on the public registry.
@@ -27,6 +27,36 @@ Compatible with **OpenTofu** (all versions) and **Terraform** (v1.2+).
 | OCI artifacts | Planned | Not yet available. |
 
 Jev is an optional AI assessment of Skill and Agent Versions. It is off by default. When enabled, it can block a Version, but it never bypasses signature or hash checks.
+
+## Managing Skills and Agents like Terraform
+
+Declare the Skills and Agents a project needs in `opendepot.hcl`:
+
+```hcl
+opendepot {
+  registry = "registry.example.com"
+}
+
+agent_skill "skill-creator" {
+  source  = "registry.example.com/platform/skill-creator"
+  version = "~> 1.0"
+  path    = ".github/skills/skill-creator"
+}
+
+agent "adr-generator" {
+  source  = "registry.example.com/platform/adr-generator"
+  version = ">= 1.0.0"
+  path    = ".github/agents/adr-generator.agent.md"
+}
+```
+
+Then preview, install, and verify with the `opendepot` CLI:
+
+```bash
+opendepot plan    # preview changes before writing anything
+opendepot apply   # verify GPG-signed SHA256SUMS, install files, write opendepot.lock.hcl
+opendepot verify  # check installed files against opendepot.lock.hcl offline (or via agent hooks)
+```
 
 ## Documentation
 
